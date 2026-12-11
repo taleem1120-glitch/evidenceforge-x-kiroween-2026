@@ -124,6 +124,18 @@ function showEvidence(container) {
 }
 
 function showRelationships(container) {
+  for (const match of result.correlations) {
+    addEntry(container, match.kind === "nearby_same_site"
+      ? "Cross-source agreement candidate"
+      : "Cross-source location conflict candidate", [
+      `Entity: ${match.entity_id}`,
+      `Events: ${match.event_ids.join(" → ")} (${match.delta_ms} ms)`,
+      `Sites: ${match.site_ids.join(" / ")}`,
+      `Evidence: ${match.evidence_ids.map(ids => ids.join(", ")).join(" / ")}`,
+      "Check source clocks and site mappings before drawing a conclusion."
+    ]);
+  }
+
   if (!result.links.length) {
     container.appendChild(element("p", "No relationships recorded."));
   }

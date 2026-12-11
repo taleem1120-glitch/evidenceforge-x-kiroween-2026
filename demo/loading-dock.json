@@ -1,0 +1,80 @@
+{
+  "case_id": "SYNTH-LOADING-DOCK-001",
+  "evidence": [
+    {
+      "id": "ACCESS",
+      "source": "Synthetic badge controller export",
+      "sha256": "32b7a05a7dd5d5192cf8cc62487ab916de62c42be09d3049c4940df2fe49e7a6"
+    },
+    {
+      "id": "ACCESS-COPY",
+      "source": "Analyst excerpt",
+      "derived_from": "ACCESS"
+    },
+    {
+      "id": "DISPATCH",
+      "source": "Synthetic warehouse dispatcher journal",
+      "sha256": "c14d5cb8b4941bab30a0229dda92478f0a2d0b9843c0a6aaf5870bf44ad119ae"
+    }
+  ],
+  "events": [
+    {
+      "id": "DISPATCH-B",
+      "timestamp": "2026-12-11T14:00:20Z",
+      "description": "Dispatcher recorded the same badge at the other gate",
+      "evidence_ids": [
+        "DISPATCH"
+      ],
+      "observation": {
+        "entity_id": "BADGE-42",
+        "site_id": "GATE-B"
+      }
+    },
+    {
+      "id": "ACCESS-A",
+      "timestamp": "2026-12-11T17:00:00+03:00",
+      "description": "Controller accepted badge at Gate A",
+      "evidence_ids": [
+        "ACCESS"
+      ],
+      "observation": {
+        "entity_id": "BADGE-42",
+        "site_id": "GATE-A"
+      }
+    },
+    {
+      "id": "EXCERPT-A",
+      "timestamp": "2026-12-11T14:00:00.001Z",
+      "description": "Analyst cited a derivative of the access record",
+      "evidence_ids": [
+        "ACCESS-COPY"
+      ],
+      "observation": {
+        "entity_id": "BADGE-42",
+        "site_id": "GATE-A"
+      }
+    },
+    {
+      "id": "DISPATCH-A",
+      "timestamp": "2026-12-11T14:03:00Z",
+      "description": "Dispatcher later recorded a different badge",
+      "evidence_ids": [
+        "DISPATCH"
+      ],
+      "observation": {
+        "entity_id": "BADGE-77",
+        "site_id": "GATE-A"
+      }
+    }
+  ],
+  "links": [],
+  "custody_events": [
+    {
+      "id": "COLLECT-ACCESS",
+      "evidence_id": "ACCESS",
+      "action": "collected",
+      "actor": "SYNTH-Investigator",
+      "timestamp": "2026-12-11T14:10:00Z"
+    }
+  ]
+}

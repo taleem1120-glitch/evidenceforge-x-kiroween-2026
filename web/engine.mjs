@@ -192,6 +192,7 @@ export function reviewCase(doc) {
   }
 
   const eventIds = new Set();
+  const observed = new Map();
 
   const timeline = events.map(e => {
     if (
@@ -216,6 +217,14 @@ export function reviewCase(doc) {
       );
     }
 
+    if (e.observation != null) {
+      const o = e.observation;
+      if (!record(o) || !text(o.entity_id, 200) || !text(o.site_id, 200)) {
+        throw Error("Observation requires entity_id and site_id");
+      }
+      observed.set(e.id, { entity_id: o.entity_id, site_id: o.site_id });
+    }
+
     return {
       id: e.id,
       timestamp_utc: normalizeTime(e.timestamp),
@@ -224,7 +233,7 @@ export function reviewCase(doc) {
     };
   }).sort(
     (a, b) =>
-      sortText(a.timestamp_utc, b.timestamp_utc) ||
+      Date.parse(a.timestamp_utc) - Date.parse(b.timestamp_utc) ||
       sortText(a.id, b.id)
   );
 
@@ -269,10 +278,45 @@ export function reviewCase(doc) {
         )
     );
 
+  // Compare only the two most recent observations from distinct single roots.
+  // Each new observation has at most one nearest cross-root predecessor.
+  const latest = new Map();
+  const correlations = [];
+  for (const event of timeline) {
+    const observation = observed.get(event.id);
+    if (!observation) continue;
+    const eventRoots = new Set(event.evidence_ids.map(id => roots.get(id)));
+    if (eventRoots.size !== 1) continue;
+    const root = eventRoots.values().next().value;
+    const prior = latest.get(observation.entity_id) ?? [];
+    const match = prior.find(item => item.root !== root);
+    if (match) {
+      const deltaMs = Date.parse(event.timestamp_utc) - Date.parse(match.event.timestamp_utc);
+      if (deltaMs <= 60_000) {
+        correlations.push({
+          kind: observation.site_id === match.observation.site_id
+            ? "nearby_same_site"
+            : "nearby_different_sites",
+          entity_id: observation.entity_id,
+          event_ids: [match.event.id, event.id],
+          site_ids: [match.observation.site_id, observation.site_id],
+          evidence_ids: [match.event.evidence_ids, event.evidence_ids],
+          root_evidence_ids: [match.root, root],
+          delta_ms: deltaMs
+        });
+      }
+    }
+    latest.set(observation.entity_id, [
+      { root, observation, event },
+      ...prior.filter(item => item.root !== root).slice(0, 1)
+    ]);
+  }
+
   return {
     schema: "evidenceforge.browser-review.v2",
     case_id: doc.case_id,
     timeline,
+    correlations,
     evidence: evidence.map(e => ({ ...e })),
     links: links.map(l => ({ ...l })),
     contradictions: links
@@ -282,7 +326,8 @@ export function reviewCase(doc) {
     cautions: [
       "Connections are evidence associations, not proof of identity or guilt.",
       "Contradictions are declared relationships requiring human review.",
-      "Distinct provenance roots are not proof of statistical independence."
+      "Distinct provenance roots are not proof of statistical independence.",
+      "Correlation uses exact supplied entity/site IDs and a 60-second window. Different sites are a review lead requiring clock and location validation."
     ],
     generated_at_utc: new Date().toISOString()
   };
