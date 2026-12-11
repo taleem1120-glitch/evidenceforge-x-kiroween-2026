@@ -19,3 +19,4 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: node demo/benchmark.mjs
       - run: node demo/ingestion-benchmark.mjs
+      - run: python3 -m unittest discover -s tools/evtx -p test_projection.py

@@ -1,24 +1,69 @@
-"""Local EVTX header acquisition. Payloads are never decoded or exported."""
+"""Local EVTX acquisition with explicit, bounded structured payload selection."""
 import argparse
 from datetime import timezone
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import sys
 from tempfile import TemporaryDirectory
-
-from Evtx.Evtx import Evtx
+from xml.etree import ElementTree
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 100_000
 FILE_HEADER_SIZE = 4096
 CHUNK_SIZE = 65536
 CHUNK_HEADER_SIZE = 512
+MAX_XML_CHARS = 262_144
+MAX_TOTAL_XML_CHARS = 32 * 1024 * 1024
+FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}\Z")
+NAMESPACE = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 
 
-def inspect(path):
+def extract_projection(xml, selected_fields):
+    if len(xml) > MAX_XML_CHARS or re.search(r"<!\s*(?:DOCTYPE|ENTITY)", xml, re.I):
+        raise ValueError("Unsafe or oversized EVTX event XML")
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as error:
+        raise ValueError("Invalid EVTX event XML") from error
+    if root.tag != NAMESPACE + "Event":
+        raise ValueError("Unexpected EVTX event namespace")
+    system = root.find(NAMESPACE + "System")
+    identifier = system.find(NAMESPACE + "EventID") if system is not None else None
+    if (identifier is None or not identifier.text
+            or not re.fullmatch(r"[0-9]{1,5}", identifier.text.strip())
+            or int(identifier.text) > 65535):
+        raise ValueError("Invalid EVTX event identifier")
+    projection = {"event_id": int(identifier.text)}
+    event_data = root.find(NAMESPACE + "EventData")
+    fields = {}
+    if event_data is not None:
+        for field in event_data.findall(NAMESPACE + "Data"):
+            name = field.get("Name")
+            if name not in selected_fields:
+                continue
+            if name in fields or len(field) or not re.fullmatch(r"-?[0-9]{1,16}", field.text or ""):
+                raise ValueError("Requested EVTX value is duplicate or not a bounded integer")
+            fields[name] = int(field.text)
+    if selected_fields:
+        projection["numeric_event_data"] = fields
+    return projection
+
+
+def inspect(path, *, include_event_id=False, numeric_fields=()):
+    try:
+        from Evtx.Evtx import Evtx
+    except ImportError as error:
+        raise ValueError("Install the pinned dependencies in tools/evtx/requirements.txt") from error
+    selected_fields = set(numeric_fields)
+    if (len(numeric_fields) > 16 or len(numeric_fields) != len(selected_fields)
+            or not all(FIELD_NAME.fullmatch(name) for name in selected_fields)):
+        raise ValueError("Select up to 16 distinct named numeric fields")
+    include_payload = include_event_id or bool(selected_fields)
+    remaining_xml = MAX_TOTAL_XML_CHARS
     # Hash and parse the same bounded private copy. The original is opened read-only.
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(path, flags), "rb") as original:
@@ -66,21 +111,32 @@ def inspect(path):
                     timestamp = record.timestamp()
                     if timestamp.tzinfo is None:
                         timestamp = timestamp.replace(tzinfo=timezone.utc)
-                    records.append({"record_number": number, "byte_offset": position,
-                                    "timestamp_utc": timestamp.astimezone(timezone.utc).isoformat()})
+                    item = {"record_number": number, "byte_offset": position,
+                            "timestamp_utc": timestamp.astimezone(timezone.utc).isoformat()}
+                    if include_payload:
+                        xml = record.xml()
+                        remaining_xml -= len(xml)
+                        if remaining_xml < 0:
+                            raise ValueError("EVTX aggregate event XML budget exceeded")
+                        item.update(extract_projection(xml, selected_fields))
+                    records.append(item)
                     position += length
                 if position != offset + end:
                     raise ValueError("EVTX record sequence ended prematurely")
-    return {"schema": "evidenceforge.evtx-headers.v1", "size_bytes": len(data),
+    schema = "evidenceforge.evtx-event-projection.v1" if include_payload else "evidenceforge.evtx-headers.v1"
+    return {"schema": schema, "size_bytes": len(data),
             "sha256": sha256(data).hexdigest(), "file_dirty": dirty, "records": records}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
+    parser.add_argument("--event-id", action="store_true", help="Decode event XML and include system event identifiers")
+    parser.add_argument("--numeric-field", action="append", default=[], metavar="NAME",
+                        help="Opt in to a named integer EventData field from authorized evidence")
     args = parser.parse_args()
     try:
-        report = inspect(args.input)
+        report = inspect(args.input, include_event_id=args.event_id, numeric_fields=args.numeric_field)
     except (OSError, ValueError, OverflowError) as error:
         print(f"EVTX rejected: {error}", file=sys.stderr)
         return 1
