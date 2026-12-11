@@ -1,3 +1,4 @@
+import { reconcileTimestamp, classifyTimeWindow } from "./clock-reconciliation.mjs";
 /*
  * EvidenceForge X
  * Provenance-aware Case Review Engine
@@ -94,7 +95,9 @@ export function normalizeTime(input) {
   return out.toISOString().replace(".000Z", "Z");
 }
 
-export function reviewCase(doc) {
+const effectiveTime = event => Date.parse(event.clock?.estimated_timestamp_utc ?? event.timestamp_utc);
+
+export function reviewCase(doc, calibration = null) {
   if (
     !record(doc) ||
     !text(doc.case_id, 200)
@@ -191,6 +194,20 @@ export function reviewCase(doc) {
     }
   }
 
+  const anchorsByEvidence = new Map();
+  if (calibration !== null) {
+    if (!Array.isArray(calibration) || !calibration.length || calibration.length > 16) {
+      throw Error("Submit 1–16 clock calibration entries");
+    }
+    for (const item of calibration) {
+      if (!record(item) || !byId.has(item.evidence_id) || anchorsByEvidence.has(item.evidence_id)) {
+        throw Error("Each calibration must name one unique evidence ID in this review");
+      }
+      anchorsByEvidence.set(item.evidence_id, item.anchors);
+    }
+  }
+  const calibratedEvidence = new Set();
+
   const eventIds = new Set();
   const observed = new Map();
 
@@ -225,17 +242,32 @@ export function reviewCase(doc) {
       observed.set(e.id, { entity_id: o.entity_id, site_id: o.site_id });
     }
 
+    const sourceIds = new Set(e.evidence_ids);
+    const selected = [...sourceIds].filter(id => anchorsByEvidence.has(id));
+    let clock;
+    if (selected.length) {
+      if (sourceIds.size !== 1) throw Error("Cannot calibrate an event linked to multiple evidence items");
+      const id = selected[0];
+      clock = reconcileTimestamp(e.timestamp, anchorsByEvidence.get(id));
+      calibratedEvidence.add(id);
+    }
+
     return {
       id: e.id,
       timestamp_utc: normalizeTime(e.timestamp),
+      ...(clock ? { clock } : {}),
       description: e.description,
       evidence_ids: [...e.evidence_ids]
     };
   }).sort(
     (a, b) =>
-      Date.parse(a.timestamp_utc) - Date.parse(b.timestamp_utc) ||
+      effectiveTime(a) - effectiveTime(b) ||
       sortText(a.id, b.id)
   );
+
+  if (calibratedEvidence.size !== anchorsByEvidence.size) {
+    throw Error("Each calibration must apply to at least one event");
+  }
 
   for (const l of links) {
     if (
@@ -282,6 +314,7 @@ export function reviewCase(doc) {
   // Each new observation has at most one nearest cross-root predecessor.
   const latest = new Map();
   const correlations = [];
+  const uncertain_time_matches = [];
   for (const event of timeline) {
     const observation = observed.get(event.id);
     if (!observation) continue;
@@ -291,8 +324,19 @@ export function reviewCase(doc) {
     const prior = latest.get(observation.entity_id) ?? [];
     const match = prior.find(item => item.root !== root);
     if (match) {
-      const deltaMs = Date.parse(event.timestamp_utc) - Date.parse(match.event.timestamp_utc);
-      if (deltaMs <= 60_000) {
+      const deltaMs = effectiveTime(event) - effectiveTime(match.event);
+      const calibrated = event.clock || match.event.clock;
+      // An uncalibrated source has no documented uncertainty bound.
+      const status = calibrated
+        ? (event.clock && match.event.clock
+          ? classifyTimeWindow(event.clock, match.event.clock)
+          : "uncertain")
+        : (deltaMs <= 60_000 ? "within" : "outside");
+      if (status === "uncertain" && (event.clock && match.event.clock || deltaMs <= 60_000)) {
+        uncertain_time_matches.push({ event_ids: [match.event.id, event.id], delta_ms: deltaMs,
+          reason: event.clock && match.event.clock ? "uncertainty_crosses_window" : "missing_calibration" });
+      }
+      if (status === "within") {
         correlations.push({
           kind: observation.site_id === match.observation.site_id
             ? "nearby_same_site"
@@ -317,6 +361,7 @@ export function reviewCase(doc) {
     case_id: doc.case_id,
     timeline,
     correlations,
+    ...(calibration ? { clock_calibration: structuredClone(calibration), uncertain_time_matches } : {}),
     evidence: evidence.map(e => ({ ...e })),
     links: links.map(l => ({ ...l })),
     contradictions: links

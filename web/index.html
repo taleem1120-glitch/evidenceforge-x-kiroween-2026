@@ -92,6 +92,29 @@
       require an explicit-timezone timestamp followed by a message. Text messages are timeline-only. Originals remain in this tab until the
       next review or reload. Download originals from Evidence and export the review separately.</p>
 
+    <details>
+      <summary>Clock calibration</summary>
+      <label for="clockCalibration">Calibration JSON</label>
+      <textarea id="clockCalibration" spellcheck="false" maxlength="32768"></textarea>
+      <p class="hint">Enter a JSON array with an evidence ID and two reference anchors per source.
+        Each anchor needs source_time, reference_time and uncertainty_ms.
+        Estimates apply only within the anchor span.</p>
+      <label><input id="approveClock" type="checkbox"> I approve these reference anchors for this review</label>
+      <button id="applyClock" type="button">Apply calibration</button>
+      <button id="clearClock" type="button">Restore recorded times</button>
+    </details>
+
+    <details>
+      <summary>Encrypted evidence archive</summary>
+      <label for="archivePassphrase">Archive passphrase (at least 16 characters)</label>
+      <input id="archivePassphrase" type="password" maxlength="256" autocomplete="off">
+      <button id="saveArchive" type="button">Download encrypted originals</button>
+      <label for="restoreArchive">Restore encrypted originals</label>
+      <input id="restoreArchive" type="file" accept=".efx">
+      <p class="hint">The archive stores originals and import metadata. Export review findings
+        separately. Anyone with the archive and its passphrase can restore the originals.</p>
+    </details>
+
     <div role="status" id="status" class="status">
       Load a sample to get started.
     </div>

@@ -1,3 +1,4 @@
+import { openEvidenceArchive, sealEvidenceArchive } from "./evidence-archive.mjs";
 import { ingestEvidence } from "./ingestion.mjs";
 import { reviewCase } from "./engine.mjs";
 import { verifyFile } from "./hashing.mjs";
@@ -63,6 +64,7 @@ const demo = {
 };
 
 let result = null;
+let activeDocument = null;
 let imported = null;
 let importInProgress = false;
 let currentView = "timeline";
@@ -112,6 +114,7 @@ function showTimeline(container) {
   for (const event of result.timeline) {
     addEntry(container, event.description, [
       event.timestamp_utc,
+      ...(event.clock ? [`Estimated UTC: ${event.clock.estimated_timestamp_utc} ± ${event.clock.uncertainty_ms} ms`] : []),
       ...(textEvents.has(event.id)
         ? ["Timestamp parsed. Message preserved without entity or site inference."] : []),
       `Event: ${event.id}`,
@@ -145,6 +148,14 @@ function showEvidence(container) {
 }
 
 function showRelationships(container) {
+  for (const lead of result.uncertain_time_matches ?? []) {
+    addEntry(container, "Timing requires review", [
+      lead.event_ids.join(" → "),
+      lead.reason === "missing_calibration"
+        ? "One source lacks approved clock calibration."
+        : "The estimated time interval crosses the correlation window."
+    ]);
+  }
   for (const match of result.correlations) {
     addEntry(container, match.kind === "nearby_same_site"
       ? "Cross-source agreement candidate"
@@ -308,8 +319,99 @@ function render() {
   }
 }
 
+function showImportedBatch(batch) {
+  const reviewed = reviewCase(batch.doc);
+  imported = batch;
+  activeDocument = batch.doc;
+  result = { ...reviewed, custody_events: batch.doc.custody_events,
+    source_observations: batch.doc.events.map(({ id, observation, provenance }) =>
+      ({ id, ...observation, ...provenance })) };
+  $("caseData").value = "";
+  resetClockControls();
+  currentView = "timeline";
+  render();
+}
+
+$("saveArchive").addEventListener("click", async () => {
+  const passphrase = $("archivePassphrase").value;
+  $("archivePassphrase").value = "";
+  try {
+    if (!imported) throw Error("Import original files before exporting an archive");
+    const archive = await sealEvidenceArchive(imported, passphrase);
+    const url = URL.createObjectURL(archive);
+    const link = element("a");
+    link.href = url;
+    link.download = "evidenceforge-originals.efx";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus("Encrypted archive exported. Keep the passphrase separate from the archive.");
+  } catch (error) {
+    setStatus(`Archive export rejected: ${error.message}`, true);
+  }
+});
+
+$("restoreArchive").addEventListener("change", async event => {
+  const input = event.currentTarget;
+  if (importInProgress || !input.files.length) return;
+  const passphrase = $("archivePassphrase").value;
+  $("archivePassphrase").value = "";
+  importInProgress = true;
+  input.disabled = true;
+  try {
+    showImportedBatch(await openEvidenceArchive(input.files[0], passphrase));
+    setStatus("Archive recovered. Original file hashes verified.");
+  } catch (error) {
+    setStatus(`Archive recovery rejected: ${error.message}`, true);
+  } finally {
+    input.value = "";
+    input.disabled = false;
+    importInProgress = false;
+  }
+});
+
+function resetClockControls() {
+  $("approveClock").checked = false;
+  $("clockCalibration").value = "";
+}
+
+function reviewDocument(doc, calibration = null) {
+  const reviewed = reviewCase(doc, calibration);
+  return imported?.doc === doc ? { ...reviewed, custody_events: doc.custody_events,
+    source_observations: doc.events.map(({ id, observation, provenance }) =>
+      ({ id, ...observation, ...provenance })) } : reviewed;
+}
+
+$("applyClock").addEventListener("click", () => {
+  try {
+    if (!activeDocument) throw Error("Load a case or import originals first");
+    if (!$("approveClock").checked) throw Error("Explicit clock calibration approval is required");
+    const input = $("clockCalibration").value;
+    if (input.length > 32_768) throw Error("Clock calibration input exceeds 32 KiB");
+    const calibration = JSON.parse(input);
+    if (!Array.isArray(calibration)) throw Error("Expected a JSON array of calibrations");
+    result = reviewDocument(activeDocument, calibration);
+    $("approveClock").checked = false;
+    currentView = "timeline";
+    setStatus("Clock calibration applied. Recorded timestamps and original files are preserved.");
+    render();
+  } catch (error) {
+    $("approveClock").checked = false;
+    setStatus(`Clock calibration rejected: ${error.message}`, true);
+  }
+});
+
+$("clearClock").addEventListener("click", () => {
+  if (!activeDocument) return;
+  result = reviewDocument(activeDocument);
+  resetClockControls();
+  setStatus("Review restored to recorded timestamps.");
+  render();
+});
+
 function analyze() {
   imported = null;
+  activeDocument = null;
+  resetClockControls();
   try {
     const raw = $("caseData").value;
 
@@ -321,6 +423,7 @@ function analyze() {
     const reviewed = reviewCase(parsed);
 
     result = reviewed;
+    activeDocument = parsed;
     currentView = "timeline";
     setStatus(`Analysis completed: ${result.case_id}`);
     render();
@@ -365,15 +468,8 @@ $("nativeFiles").addEventListener("change", async event => {
   input.disabled = true;
   try {
     const batch = await ingestEvidence([...input.files], { actor: $("acquisitionActor").value });
-    const reviewed = reviewCase(batch.doc);
-    result = { ...reviewed, custody_events: batch.doc.custody_events,
-      source_observations: batch.doc.events.map(({ id, observation, provenance }) =>
-        ({ id, ...observation, ...provenance })) };
-    imported = batch;
-    $("caseData").value = "";
-    currentView = "timeline";
+    showImportedBatch(batch);
     setStatus(`Imported ${result.timeline.length} observations from ${result.evidence.length} originals.`);
-    render();
   } catch (error) {
     setStatus(`Import rejected: ${error.message}. Previous review, if any, was retained.`, true);
   } finally {
