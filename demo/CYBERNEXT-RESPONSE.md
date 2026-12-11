@@ -34,3 +34,15 @@ Run `node demo/benchmark.mjs`. Eight synthetic scenarios cover the inclusive 60-
 | [Autopsy](https://www.sleuthkit.org/autopsy/) | Digital forensics platform for acquisition-derived source examination and ingest modules | EvidenceForge is a review layer for prepared observations and original byte checks. Automated acquisition and native intake breadth remain gaps. |
 
 The tool descriptions are based on public product documentation. Competitor precision, recall and latency were not measured.
+
+## Original-file investigation
+
+In the browser, enter a synthetic actor label and select `badge-controller.csv` and `dispatch-journal.jsonl` together in **Import badge and site records from original files**. The application reads original UTF-8 bytes, hashes them before parsing, and normalizes timestamp, badge and site fields. JSON arrays and JSON-lines logs use the same field contract. The original files produce three events and one Gate A/Gate B lead at 20.000 seconds. The older prepared case contains an extra analyst excerpt, which accounts for its 19.999-second result.
+
+Open **Evidence** to download the original bytes, **Verify file hash** to compare against the displayed source digest, and **Report** to export the JSON. The export includes original filenames, format, size, SHA-256, numbered observations, as-recorded timestamps and operator-attributed import events. The browser flow was exercised in Chromium and the downloaded CSV was byte-for-byte identical. An altered copy was rejected by hash verification.
+
+Limitations: source originals stay in memory until a new review or page reload. The operator label is self-reported. There is no signed custody, authenticated collector or source clock correction. Import hashes establish identity of imported bytes. Authenticity requires a trusted prior digest or other independent provenance. EVTX and generic unstructured logs are outside the supported contract.
+
+## Scale and audit reproduction
+
+Use `node --test tests/*.test.mjs`, `node demo/benchmark.mjs` and `node demo/ingestion-benchmark.mjs` with Node 24. The second benchmark measures parsing and hashing, engine review, and JSON encoding at 100, 1,000 and 5,000 events. It reports peak RSS for the full Node process and checks every expected time delta. Browser rendering and real investigator performance are outside those timings. The generated records exercise known rule behavior; they do not provide independent population estimates. Direct Timesketch/Autopsy performance tests and appropriate independently labeled public evidence remain open.

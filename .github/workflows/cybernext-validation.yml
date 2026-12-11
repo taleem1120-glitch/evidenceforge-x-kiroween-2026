@@ -18,3 +18,4 @@ jobs:
           package-manager-cache: false
       - run: node --test tests/*.test.mjs
       - run: node demo/benchmark.mjs
+      - run: node demo/ingestion-benchmark.mjs

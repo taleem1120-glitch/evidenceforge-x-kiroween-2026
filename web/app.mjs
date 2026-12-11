@@ -1,3 +1,4 @@
+import { ingestEvidence } from "./ingestion.mjs";
 import { reviewCase } from "./engine.mjs";
 import { verifyFile } from "./hashing.mjs";
 
@@ -62,6 +63,8 @@ const demo = {
 };
 
 let result = null;
+let imported = null;
+let importInProgress = false;
 let currentView = "timeline";
 
 function element(tag, text, className) {
@@ -115,11 +118,25 @@ function showTimeline(container) {
 
 function showEvidence(container) {
   for (const item of result.evidence) {
-    addEntry(container, item.id, [
+    addEntry(container, item.source, [
+      `Evidence ID: ${item.id}`,
       `Source: ${item.source}`,
       `Derived from: ${item.derived_from || "Original record"}`,
       `SHA-256: ${item.sha256 || "Not supplied"}`
     ]);
+    const original = imported?.originals.get(item.id);
+    if (original) {
+      const button = element("button", "Download original bytes");
+      button.addEventListener("click", () => {
+        const url = URL.createObjectURL(original);
+        const link = element("a");
+        link.href = url;
+        link.download = item.source;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+      container.lastElementChild.appendChild(button);
+    }
   }
 }
 
@@ -288,6 +305,7 @@ function render() {
 }
 
 function analyze() {
+  imported = null;
   try {
     const raw = $("caseData").value;
 
@@ -334,6 +352,31 @@ $("fileInput").addEventListener("change", async event => {
   }
 
   event.target.value = "";
+});
+
+$("nativeFiles").addEventListener("change", async event => {
+  const input = event.currentTarget;
+  if (importInProgress || !input.files.length) return;
+  importInProgress = true;
+  input.disabled = true;
+  try {
+    const batch = await ingestEvidence([...input.files], { actor: $("acquisitionActor").value });
+    const reviewed = reviewCase(batch.doc);
+    result = { ...reviewed, custody_events: batch.doc.custody_events,
+      source_observations: batch.doc.events.map(({ id, observation, provenance }) =>
+        ({ id, ...observation, ...provenance })) };
+    imported = batch;
+    $("caseData").value = "";
+    currentView = "timeline";
+    setStatus(`Imported ${result.timeline.length} observations from ${result.evidence.length} originals.`);
+    render();
+  } catch (error) {
+    setStatus(`Import rejected: ${error.message}. Previous review, if any, was retained.`, true);
+  } finally {
+    input.value = "";
+    input.disabled = false;
+    importInProgress = false;
+  }
 });
 
 document.querySelectorAll("[data-view]").forEach(button => {
