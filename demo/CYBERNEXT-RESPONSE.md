@@ -46,3 +46,11 @@ Limitations: source originals stay in memory until a new review or page reload. 
 ## Scale and audit reproduction
 
 Use `node --test tests/*.test.mjs`, `node demo/benchmark.mjs` and `node demo/ingestion-benchmark.mjs` with Node 24. The second benchmark measures parsing and hashing, engine review, and JSON encoding at 100, 1,000 and 5,000 events. It reports peak RSS for the full Node process and checks every expected time delta. Browser rendering and real investigator performance are outside those timings. The generated records exercise known rule behavior; they do not provide independent population estimates. Direct Timesketch/Autopsy performance tests and appropriate independently labeled public evidence remain open.
+
+## Timestamped text and clock methods
+
+UTF-8 text logs accept a strict explicit-zone timestamp followed by a printable message. The original bytes, line number and timestamp are retained. The report labels these events `timestamp_only`. Messages join the timeline without contributing entity or site associations. Files with malformed lines, duplicate messages at the same normalized instant, or mixed JSON and plain-text grammars fail as a batch. JSON-lines `.log` still works.
+
+The independent `web/clock-reconciliation.mjs` module estimates linear drift between two externally matched reference anchors. It preserves source timestamps, interpolates a correction and propagates stated anchor error bounds. It rejects extrapolation. The window check can return uncertain when an error bound crosses the threshold. The browser review does not automatically apply this calibration. Calibration quality, nonlinear drift and reference provenance need independent confirmation.
+
+The ingestion tests and the three clock tests run through the existing commercial-branch workflow. Native EVTX, authenticated custody and persistent encrypted evidence storage were not exercised by this candidate.

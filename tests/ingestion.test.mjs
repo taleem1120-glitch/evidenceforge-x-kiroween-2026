@@ -71,3 +71,23 @@ test("rejects oversized payloads and keeps markup and prototype keys inert", asy
   assert.equal({}.polluted, undefined);
   await assert.rejects(ingestEvidence([file("huge.json", "x".repeat(2 * 1024 * 1024 + 1))], metadata), /2 MiB/);
 });
+
+test("text log messages retain original bytes and never infer observations", async () => {
+  const payload = "2026-12-11T17:00:00+03:00 BADGE-42 at GATE-B <b>reported</b>\n";
+  const batch = await ingestEvidence([file("operator.log", payload), json(record)], metadata);
+  const [line] = batch.doc.events;
+  assert.equal(line.description, "BADGE-42 at GATE-B <b>reported</b>");
+  assert.equal(line.provenance.parse_confidence, "timestamp_only");
+  assert.equal(line.observation, undefined);
+  assert.equal(reviewCase(batch.doc).correlations.length, 0);
+  assert.equal(await batch.originals.get(batch.doc.evidence[0].id).text(), payload);
+});
+
+test("rejects ambiguous text timestamps, controls, and mixed structured logs", async () => {
+  for (const [payload, expected] of [
+    ["Dec 11 14:00:00 server event", /explicit timezone/],
+    ["2026-12-11T14:00:00Z message\0", /printable message/],
+    ["2026-12-11T14:00:00Z first\n2026-12-11T17:00:00+03:00 first", /Duplicate observation/],
+    [JSON.stringify(record) + "\n2026-12-11T14:00:01Z message", SyntaxError]
+  ]) await assert.rejects(ingestEvidence([file("mixed.log", payload)], metadata), expected);
+});

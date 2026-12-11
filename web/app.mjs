@@ -107,9 +107,13 @@ function addEntry(container, title, details) {
 }
 
 function showTimeline(container) {
+  const textEvents = new Set(result.source_observations
+    ?.filter(item => item.parse_confidence === "timestamp_only").map(item => item.id));
   for (const event of result.timeline) {
     addEntry(container, event.description, [
       event.timestamp_utc,
+      ...(textEvents.has(event.id)
+        ? ["Timestamp parsed. Message preserved without entity or site inference."] : []),
       `Event: ${event.id}`,
       `Evidence: ${event.evidence_ids.join(", ")}`
     ]);

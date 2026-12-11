@@ -87,9 +87,9 @@
     <label for="acquisitionActor">Acquisition actor label</label>
     <input id="acquisitionActor" maxlength="240" autocomplete="off">
     <label for="nativeFiles">Import badge and site records from original files</label>
-    <input id="nativeFiles" type="file" multiple accept=".csv,.json,.jsonl,.log">
-    <p class="hint">CSV, JSON array, or one JSON record per line. Required fields:
-      timestamp (explicit timezone), badge, site. Originals remain in this tab until the
+    <input id="nativeFiles" type="file" multiple accept=".csv,.json,.jsonl,.log,.txt">
+    <p class="hint">CSV, JSON array, or JSON lines require timestamp, badge, and site. Text logs
+      require an explicit-timezone timestamp followed by a message. Text messages are timeline-only. Originals remain in this tab until the
       next review or reload. Download originals from Evidence and export the review separately.</p>
 
     <div role="status" id="status" class="status">
