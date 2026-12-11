@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { importEvtxProjection } from "../web/evtx-projection.mjs";
+import { reviewCase } from "../web/engine.mjs";
+import { sha256Bytes } from "../web/hashing.mjs";
+
+const raw = new Uint8Array(4096 + 65536);
+raw.set([69, 108, 102, 70, 105, 108, 101, 0]);
+const source = new File([raw], "synthetic.evtx");
+const projection = async () => ({
+  schema: "evidenceforge.evtx-event-projection.v1", sha256: await sha256Bytes(raw),
+  size_bytes: source.size, file_dirty: false,
+  records: [{ record_number: 1, byte_offset: 4608, timestamp_utc: "2026-12-11T12:03:04.123456+00:00", event_id: 42 }]
+});
+const json = value => new File([JSON.stringify(value)], "projection.json");
+
+test("EVTX projection verifies source bytes and preserves original precision without inferring correlations", async () => {
+  const report = await importEvtxProjection(source, json(await projection()));
+  const event = report.doc.events[0];
+  assert.equal(event.timestamp, "2026-12-11T12:03:04.123Z");
+  assert.equal(event.provenance.timestamp_as_recorded, "2026-12-11T12:03:04.123456+00:00");
+  assert.equal(event.provenance.parse_confidence, "external_projection_unverified");
+  assert.equal(reviewCase(report.doc).correlations.length, 0);
+  assert.deepEqual(new Uint8Array(await report.originals.values().next().value.arrayBuffer()), raw);
+});
+
+test("EVTX projection rejects altered originals, duplicate offsets and nonnumeric data", async () => {
+  const report = await projection();
+  const altered = raw.slice();
+  altered[altered.length - 1] ^= 1;
+  await assert.rejects(importEvtxProjection(new File([altered], "synthetic.evtx"), json(report)), /SHA-256/);
+  await assert.rejects(importEvtxProjection(source, json({
+    ...report, records: [report.records[0], { ...report.records[0], record_number: 2 }]
+  })), /record number, offset/);
+  report.records[0].numeric_event_data = { Count: "<script>" };
+  await assert.rejects(importEvtxProjection(source, json(report)), /numeric payload/);
+});

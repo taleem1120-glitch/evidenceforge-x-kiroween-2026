@@ -115,6 +115,18 @@
         separately. Anyone with the archive and its passphrase can restore the originals.</p>
     </details>
 
+    <details>
+      <summary>Review an EVTX projection</summary>
+      <label for="evtxOriginal">Original EVTX</label>
+      <input id="evtxOriginal" type="file" accept=".evtx">
+      <label for="evtxProjection">Event projection JSON</label>
+      <input id="evtxProjection" type="file" accept=".json">
+      <button id="reviewEvtx" type="button">Match original and review timeline</button>
+      <p class="hint">Use the offline EVTX extractor with the event-ID option. The SHA-256 check
+        matches the original bytes to the digest in the projection. The browser does not rerun extraction
+        or authenticate the projected events. EVTX review content is excluded from encrypted archive export.</p>
+    </details>
+
     <div role="status" id="status" class="status">
       Load a sample to get started.
     </div>

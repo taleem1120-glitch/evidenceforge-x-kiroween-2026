@@ -1,3 +1,4 @@
+import { importEvtxProjection } from "./evtx-projection.mjs";
 import { openEvidenceArchive, sealEvidenceArchive } from "./evidence-archive.mjs";
 import { ingestEvidence } from "./ingestion.mjs";
 import { reviewCase } from "./engine.mjs";
@@ -337,6 +338,9 @@ $("saveArchive").addEventListener("click", async () => {
   $("archivePassphrase").value = "";
   try {
     if (!imported) throw Error("Import original files before exporting an archive");
+    if (imported.doc.evidence.some(item => item.format === "evtx-projection")) {
+      throw Error("EVTX projection reviews are not supported by encrypted archive recovery");
+    }
     const archive = await sealEvidenceArchive(imported, passphrase);
     const url = URL.createObjectURL(archive);
     const link = element("a");
@@ -459,6 +463,23 @@ $("fileInput").addEventListener("change", async event => {
   }
 
   event.target.value = "";
+});
+
+$("reviewEvtx").addEventListener("click", async event => {
+  if (importInProgress) return;
+  const button = event.currentTarget;
+  importInProgress = true;
+  button.disabled = true;
+  try {
+    const batch = await importEvtxProjection($("evtxOriginal").files[0], $("evtxProjection").files[0]);
+    showImportedBatch(batch);
+    setStatus(`Original EVTX SHA-256 matched. Loaded ${batch.doc.events.length} externally extracted events for review.`);
+  } catch (error) {
+    setStatus(`EVTX review rejected: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    importInProgress = false;
+  }
 });
 
 $("nativeFiles").addEventListener("change", async event => {

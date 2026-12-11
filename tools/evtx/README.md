@@ -17,3 +17,9 @@ The validated fixture SHA-256 is `ccb83cfefc9038017224cd97b800b66e248fe14529649d
 [Fixture at pinned revision](https://github.com/williballenthin/python-evtx/blob/27b747aa298e78edfa94f16bfa3045b371242cc6/tests/data/system.evtx) · [Upstream fixture provenance](https://github.com/williballenthin/python-evtx/blob/27b747aa298e78edfa94f16bfa3045b371242cc6/tests/data/readme.md)
 
 The event-ID projection returned 1,601 identifiers with 41 distinct event IDs on the pinned public fixture. The numeric EventData projection was checked using synthetic XML. Run `python3 -m unittest discover -s tools/evtx -p test_projection.py` for that contract.
+
+## Review beside the original in the browser
+
+Generate an event projection with `python tools/evtx/inspect_headers.py SYSTEM.evtx --event-id > projection.json`. In the local EvidenceForge viewer, open **Review an EVTX projection**, select the original and the JSON and match them before loading the timeline. The viewer computes SHA-256 from the selected original, checks the projection shape and preserves record offsets and source timestamp precision in the review export. The browser does not reparse native EVTX or authenticate extracted fields. Treat the projection as an externally derived document and reproduce it with the offline extractor when independent validation is needed.
+
+The browser limit is 5,000 projected records, 32 MiB for the original and 4 MiB for projection JSON. The browser uses millisecond display resolution and retains the supplied source timestamp in provenance. Current EVTX review supports downloading original bytes and exporting JSON review only. Encrypted archive recovery does not cover this import path.
