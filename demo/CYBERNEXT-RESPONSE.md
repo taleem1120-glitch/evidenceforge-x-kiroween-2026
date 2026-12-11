@@ -21,3 +21,16 @@ The fixed 60-second window and exact identifier comparison are review rules for 
 English narration: “Investigators can receive access logs and dispatch records with inconsistent site claims. EvidenceForge X puts their observations on one UTC timeline, traces copies to their sources and flags the same badge at different gates 19.999 seconds apart. We can inspect the records behind the lead and verify each original against its SHA-256. The investigator still checks the clocks and site mappings before drawing a conclusion.”
 
 Arabic captions: «قد يتلقى المحقق سجلات دخول وتوزيع تتعارض فيها المواقع. يرتّب EvidenceForge X الأحداث بتوقيت UTC، ويربط المقتطف بأصله، ويبرز رصد البطاقة نفسها عند بوابتين بفاصل 19.999 ثانية. يمكن تتبع السجلات والتحقق من بصمة كل أصل. يراجع المحقق الساعات وربط المواقع قبل الاستنتاج.»
+
+## Reproducible comparison
+
+Run `node demo/benchmark.mjs`. Eight synthetic scenarios cover the inclusive 60-second boundary, near-boundary exclusion, simultaneous observations, same-site agreement, distinct entities, derivative evidence and mixed provenance. Expected labels encode the stated review rule. The new rule reported 3/3 positive leads and 0/5 false flags. The declared-link-only baseline yielded 0/3 positive leads and 0/5 false flags because the test inputs had no predeclared links. This comparison isolates the added inference capability. It does not measure real-world accuracy or investigator time saved. The same command reports median engine latency for nine runs at 5,000 events after one warm-up, excluding file I/O and rendering.
+
+## Competitive context
+
+| Tool | Documented focus | EvidenceForge comparison |
+| --- | --- | --- |
+| [Timesketch](https://timesketch.org/) | Collaborative forensic timeline analysis | EvidenceForge demonstrates a browser-local, single-case workflow with explicit roots on each correlation lead. Collaboration and like-for-like import or scale benchmarks remain untested. |
+| [Autopsy](https://www.sleuthkit.org/autopsy/) | Digital forensics platform for acquisition-derived source examination and ingest modules | EvidenceForge is a review layer for prepared observations and original byte checks. Automated acquisition and native intake breadth remain gaps. |
+
+The tool descriptions are based on public product documentation. Competitor precision, recall and latency were not measured.
