@@ -19,4 +19,8 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: node demo/benchmark.mjs
       - run: node demo/ingestion-benchmark.mjs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -r tools/evtx/requirements.txt
       - run: python3 -m unittest discover -s tools/evtx -p test_projection.py

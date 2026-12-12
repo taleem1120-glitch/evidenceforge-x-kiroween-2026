@@ -9,7 +9,8 @@ from pathlib import Path
 import stat
 import sys
 from tempfile import TemporaryDirectory
-from xml.etree import ElementTree
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 100_000
@@ -23,11 +24,11 @@ NAMESPACE = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 
 
 def extract_projection(xml, selected_fields):
-    if len(xml) > MAX_XML_CHARS or re.search(r"<!\s*(?:DOCTYPE|ENTITY)", xml, re.I):
+    if len(xml) > MAX_XML_CHARS:
         raise ValueError("Unsafe or oversized EVTX event XML")
     try:
-        root = ElementTree.fromstring(xml)
-    except ElementTree.ParseError as error:
+        root = ElementTree.fromstring(xml, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except (ElementTree.ParseError, DefusedXmlException) as error:
         raise ValueError("Invalid EVTX event XML") from error
     if root.tag != NAMESPACE + "Event":
         raise ValueError("Unexpected EVTX event namespace")
