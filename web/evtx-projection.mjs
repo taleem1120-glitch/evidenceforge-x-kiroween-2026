@@ -12,6 +12,8 @@ const FILE_HEADER_BYTES = 4096;
 const CHUNK_BYTES = 65536;
 const CHUNK_HEADER_BYTES = 512;
 const MIN_RECORD_BYTES = 28;
+const UNIX_EPOCH_FILETIME = 116444736000000000n;
+const FILETIME_TICKS_PER_MS = 10000n;
 // Little-endian words for the native chunk signature "ElfChnk\0".
 const CHUNK_MAGIC_FIRST = 0x43666c45;
 const CHUNK_MAGIC_SECOND = 0x006b6e68;
@@ -69,7 +71,15 @@ export async function importEvtxProjection(original, projection) {
     sequences.add(record.record_number);
     priorEnd = nativeRecordEnd(native, record.byte_offset, record.record_number);
     // The timeline normalizes at millisecond resolution. Keep source precision in the export.
-    const timestamp = normalizeTime(record.timestamp_utc.replace(/(\.\d{3})\d{1,3}(?=Z|\+00:00$)/, "$1"));
+    const projectedTime = normalizeTime(record.timestamp_utc.replace(/(\.\d{3})\d{1,3}(?=Z|\+00:00$)/, "$1"));
+    const ticks = native.getBigUint64(record.byte_offset + 16, true) - UNIX_EPOCH_FILETIME;
+    const remainder = ticks % FILETIME_TICKS_PER_MS;
+    const nativeMillis = Number(ticks / FILETIME_TICKS_PER_MS - (remainder < 0n ? 1n : 0n));
+    // The Python extractor rounds FILETIME to microseconds. It can cross a millisecond boundary.
+    if (Math.abs(Date.parse(projectedTime) - nativeMillis) > 1) {
+      throw Error("Projection does not match the native EVTX timestamp");
+    }
+    const timestamp = new Date(nativeMillis).toISOString().replace(".000Z", "Z");
     const payload = record.numeric_event_data;
     if (payload !== undefined && (!payload || Array.isArray(payload) || typeof payload !== "object" ||
         Object.keys(payload).length > 16 || Object.entries(payload).some(([field, value]) =>

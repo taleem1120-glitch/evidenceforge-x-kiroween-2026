@@ -12,6 +12,7 @@ fixture.setUint32(4608, 0x2a2a, true);
 fixture.setUint32(4612, 28, true);
 fixture.setBigUint64(4616, 1n, true);
 fixture.setUint32(4632, 28, true);
+fixture.setBigUint64(4624, 116444736000000000n + BigInt(Date.parse("2026-12-11T12:03:04.123Z")) * 10000n, true);
 const source = new File([raw], "synthetic.evtx");
 const projection = async () => ({
   schema: "evidenceforge.evtx-event-projection.v1", sha256: await sha256Bytes(raw),
@@ -46,4 +47,15 @@ test("EVTX projection rejects record identifiers inconsistent with native source
   const report = await projection();
   report.records[0].record_number = 2;
   await assert.rejects(importEvtxProjection(source, json(report)), /native EVTX record/);
+});
+
+
+test("EVTX timeline rejects altered projection times and uses the native clock at display resolution", async () => {
+  const report = await projection();
+  report.records[0].timestamp_utc = "2026-12-11T12:04:04.123456+00:00";
+  await assert.rejects(importEvtxProjection(source, json(report)), /native EVTX timestamp/);
+  report.records[0].timestamp_utc = "2026-12-11T12:03:04.124001+00:00";
+  const { doc } = await importEvtxProjection(source, json(report));
+  assert.equal(doc.events[0].timestamp, "2026-12-11T12:03:04.123Z");
+  assert.equal(doc.events[0].provenance.timestamp_as_recorded, report.records[0].timestamp_utc);
 });
