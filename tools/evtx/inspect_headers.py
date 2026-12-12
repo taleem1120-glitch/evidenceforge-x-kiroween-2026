@@ -1,12 +1,13 @@
 """Local EVTX acquisition with explicit, bounded structured payload selection."""
 import argparse
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
 import re
 from pathlib import Path
 import stat
+import struct
 import sys
 from tempfile import TemporaryDirectory
 from defusedxml import ElementTree
@@ -109,11 +110,15 @@ def inspect(path, *, include_event_id=False, numeric_fields=()):
                     if number in record_numbers:
                         raise ValueError("Duplicate EVTX record number")
                     record_numbers.add(number)
-                    timestamp = record.timestamp()
-                    if timestamp.tzinfo is None:
-                        timestamp = timestamp.replace(tzinfo=timezone.utc)
+                    ticks = struct.unpack_from("<Q", data, position + 16)[0]
+                    try:
+                        timestamp = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(
+                            microseconds=ticks // 10
+                        )
+                    except OverflowError as error:
+                        raise ValueError("EVTX timestamp is outside the supported range") from error
                     item = {"record_number": number, "byte_offset": position,
-                            "timestamp_utc": timestamp.astimezone(timezone.utc).isoformat()}
+                            "timestamp_utc": timestamp.isoformat()}
                     if include_payload:
                         xml = record.xml()
                         remaining_xml -= len(xml)
