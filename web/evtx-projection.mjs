@@ -8,6 +8,30 @@ const MAX_RECORDS = 5000;
 const HEX = /^[a-f0-9]{64}$/;
 const EVTX_MAGIC = Uint8Array.of(69, 108, 102, 70, 105, 108, 101, 0);
 
+const FILE_HEADER_BYTES = 4096;
+const CHUNK_BYTES = 65536;
+const CHUNK_HEADER_BYTES = 512;
+const MIN_RECORD_BYTES = 28;
+// Little-endian words for the native chunk signature "ElfChnk\0".
+const CHUNK_MAGIC_FIRST = 0x43666c45;
+const CHUNK_MAGIC_SECOND = 0x006b6e68;
+
+function nativeRecordEnd(data, offset, number) {
+  const chunk = FILE_HEADER_BYTES + Math.floor((offset - FILE_HEADER_BYTES) / CHUNK_BYTES) * CHUNK_BYTES;
+  const chunkEnd = Math.min(data.byteLength, chunk + CHUNK_BYTES);
+  if (offset < chunk + CHUNK_HEADER_BYTES || offset + MIN_RECORD_BYTES > chunkEnd ||
+      data.getUint32(chunk, true) !== CHUNK_MAGIC_FIRST || data.getUint32(chunk + 4, true) !== CHUNK_MAGIC_SECOND ||
+      data.getUint32(offset, true) !== 0x2a2a || data.getBigUint64(offset + 8, true) !== BigInt(number)) {
+    throw Error("Projection does not match the native EVTX record header");
+  }
+  const length = data.getUint32(offset + 4, true);
+  if (length < MIN_RECORD_BYTES || offset + length > chunkEnd ||
+      data.getUint32(offset + length - 4, true) !== length) {
+    throw Error("Projection points to an invalid native EVTX record boundary");
+  }
+  return offset + length;
+}
+
 export async function importEvtxProjection(original, projection) {
   if (!original || !/\.evtx$/i.test(original.name) || original.name.length > 250 ||
       original.size < 4096 || original.size > MAX_ORIGINAL_BYTES) {
@@ -32,17 +56,18 @@ export async function importEvtxProjection(original, projection) {
   if (sha256 !== document.sha256) throw Error("EVTX original SHA-256 does not match the projection");
   const id = `sha256:${sha256}`;
   const sequences = new Set();
-  let priorOffset = 0;
+  const native = new DataView(bytes);
+  let priorEnd = 0;
   const events = document.records.map(record => {
     if (!record || !Number.isSafeInteger(record.record_number) || record.record_number < 1 ||
         sequences.has(record.record_number) || !Number.isSafeInteger(record.byte_offset) ||
-        record.byte_offset < 4608 || record.byte_offset <= priorOffset || record.byte_offset > original.size - 28 ||
+        record.byte_offset < 4608 || record.byte_offset < priorEnd || record.byte_offset > original.size - 28 ||
         !Number.isInteger(record.event_id) || record.event_id < 0 || record.event_id > 65535 ||
         typeof record.timestamp_utc !== "string" || !/(Z|\+00:00)$/.test(record.timestamp_utc)) {
       throw Error("Invalid EVTX record number, offset, event ID or timestamp");
     }
     sequences.add(record.record_number);
-    priorOffset = record.byte_offset;
+    priorEnd = nativeRecordEnd(native, record.byte_offset, record.record_number);
     // The timeline normalizes at millisecond resolution. Keep source precision in the export.
     const timestamp = normalizeTime(record.timestamp_utc.replace(/(\.\d{3})\d{1,3}(?=Z|\+00:00$)/, "$1"));
     const payload = record.numeric_event_data;

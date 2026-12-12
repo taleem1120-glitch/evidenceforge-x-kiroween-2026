@@ -6,6 +6,12 @@ import { sha256Bytes } from "../web/hashing.mjs";
 
 const raw = new Uint8Array(4096 + 65536);
 raw.set([69, 108, 102, 70, 105, 108, 101, 0]);
+raw.set([69, 108, 102, 67, 104, 110, 107, 0], 4096);
+const fixture = new DataView(raw.buffer);
+fixture.setUint32(4608, 0x2a2a, true);
+fixture.setUint32(4612, 28, true);
+fixture.setBigUint64(4616, 1n, true);
+fixture.setUint32(4632, 28, true);
 const source = new File([raw], "synthetic.evtx");
 const projection = async () => ({
   schema: "evidenceforge.evtx-event-projection.v1", sha256: await sha256Bytes(raw),
@@ -34,4 +40,10 @@ test("EVTX projection rejects altered originals, duplicate offsets and nonnumeri
   })), /record number, offset/);
   report.records[0].numeric_event_data = { Count: "<script>" };
   await assert.rejects(importEvtxProjection(source, json(report)), /numeric payload/);
+});
+
+test("EVTX projection rejects record identifiers inconsistent with native source bytes", async () => {
+  const report = await projection();
+  report.records[0].record_number = 2;
+  await assert.rejects(importEvtxProjection(source, json(report)), /native EVTX record/);
 });
