@@ -67,17 +67,27 @@ def inspect(path, *, include_event_id=False, numeric_fields=()):
     include_payload = include_event_id or bool(selected_fields)
     remaining_xml = MAX_TOTAL_XML_CHARS
     # Hash and parse the same bounded private copy. The original is opened read-only.
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    path = Path(path)
+    def identity(info):
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("Source must be a regular EVTX file without following symlinks")
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     with os.fdopen(os.open(path, flags), "rb") as original:
         info = os.fstat(original.fileno())
         if not stat.S_ISREG(info.st_mode) or not (FILE_HEADER_SIZE <= info.st_size <= MAX_BYTES):
             raise ValueError("Source must be a regular EVTX file between 4 KiB and 32 MiB")
+        if identity(before) != identity(info):
+            raise ValueError("Source changed before reading")
         if (info.st_size - FILE_HEADER_SIZE) % CHUNK_SIZE:
             raise ValueError("Partial EVTX chunk")
         data = original.read(info.st_size + 1)
         final = os.fstat(original.fileno())
-        if (len(data) != info.st_size
-                or (info.st_mtime_ns, info.st_ctime_ns) != (final.st_mtime_ns, final.st_ctime_ns)):
+        if (len(data) != info.st_size or identity(info) != identity(final)
+                or identity(info) != identity(path.lstat())):
             raise ValueError("Source changed while reading")
     if not data.startswith(b"ElfFile\0"):
         raise ValueError("Invalid EVTX file signature")
