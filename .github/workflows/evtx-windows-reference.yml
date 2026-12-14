@@ -4,6 +4,7 @@ on:
     branches: [commercial/cybernext-evidence-validation]
     paths:
       - 'tools/evtx/**'
+      - 'web/self-test.html'
       - '.github/workflows/evtx-windows-reference.yml'
 permissions:
   contents: read
