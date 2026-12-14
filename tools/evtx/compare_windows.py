@@ -1,5 +1,6 @@
 """Compare public EVTX fixture records against the independent Windows reader."""
-from base64 import b64decode
+from base64 import b64decode, b64encode
+from binascii import Error as EncodingError
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import file_digest
@@ -61,6 +62,36 @@ def payload_view(nodes, *, attributes=True, text=True, local_names=False, spacin
     return tuple(walk(node) for node in nodes)
 
 
+def binary_text_matches(windows, python):
+    # Compare only the schema's explicit Binary element. Generic Data values
+    # can be user text and must not be guessed to be encodings.
+    if not windows or not re.fullmatch(r"(?:[0-9A-Fa-f]{2})+", windows):
+        return False
+    try:
+        decoded = b64decode(python, validate=True)
+    except (ValueError, EncodingError):
+        return False
+    return b64encode(decoded).decode("ascii") == python and bytes.fromhex(windows) == decoded
+
+
+def binary_only_equivalent(windows, python):
+    if len(windows) != len(python):
+        return False
+    for left, right in zip(windows, python, strict=True):
+        tag, attrs, value, children = left
+        other_tag, other_attrs, other_value, other_children = right
+        if (tag, attrs) != (other_tag, other_attrs):
+            return False
+        if value != other_value and (
+            tag != NS + "Binary" or children or other_children
+            or not binary_text_matches(value, other_value)
+        ):
+            return False
+        if not binary_only_equivalent(children, other_children):
+            return False
+    return True
+
+
 def discrepancy_diagnostics(pairs):
     payload = Counter()
     timing = Counter()
@@ -77,6 +108,7 @@ def discrepancy_diagnostics(pairs):
             }
             for label, settings in options.items():
                 payload[label] += payload_view(left, **settings) == payload_view(right, **settings)
+            payload["exact_bytes_equal_for_explicit_binary_fields"] += binary_only_equivalent(left, right)
             if bool(left) != bool(right):
                 payload["payload_present_in_one_reader_only"] += 1
         w, p, header = windows["timestamp"], python["timestamp"], python["native_header_time"]
