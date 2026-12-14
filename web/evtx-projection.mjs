@@ -103,6 +103,7 @@ export async function importEvtxProjection(original, projection) {
     doc: { case_id: "evtx-projection-review", evidence: [{ id, source: original.name, sha256,
       format: "evtx-projection", size_bytes: original.size, file_dirty: document.file_dirty }],
     events, links: [], custody_events: [] },
-    originals: new Map([[id, new Blob([bytes])]])
+    originals: new Map([[id, new Blob([bytes])]]),
+    evtxProjection: projection.slice()
   };
 }

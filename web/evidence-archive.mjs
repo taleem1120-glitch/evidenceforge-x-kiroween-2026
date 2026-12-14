@@ -1,4 +1,6 @@
 import { ingestEvidence } from "./ingestion.mjs";
+import { importEvtxProjection } from "./evtx-projection.mjs";
+import { sha256Bytes } from "./hashing.mjs";
 
 const VERSION = new TextEncoder().encode("EFX-ARCHIVE-1");
 const PREFIX_BYTES = VERSION.length + 16 + 12;
@@ -17,19 +19,30 @@ async function keyFor(passphrase, salt, operation) {
 }
 
 export async function sealEvidenceArchive(batch, passphrase) {
-  const { doc, originals } = batch;
-  const acquisition = doc.custody_events[0];
+  const { doc, originals, evtxProjection } = batch;
   const sources = doc.evidence.map(({ id, source, sha256, size_bytes }) =>
     ({ id, name: source, sha256, size: size_bytes }));
-  const metadata = encoder.encode(JSON.stringify({
-    actor: acquisition.actor, collectedAt: acquisition.timestamp, sources
-  }));
-  const length = new Uint8Array(4);
-  new DataView(length.buffer).setUint32(0, metadata.length);
   const parts = sources.map(source => originals.get(source.id));
   if (parts.some((part, index) => !part || part.size !== sources[index].size)) {
     throw Error("Originals are missing or have changed size");
   }
+  let archiveMetadata;
+  if (doc.evidence.some(item => item.format === "evtx-projection")) {
+    if (sources.length !== 1 || !evtxProjection || evtxProjection.size < 1 ||
+        parts[0].size + evtxProjection.size > MAX_ARCHIVE_BYTES) {
+      throw Error("EVTX original and projection must fit the archive size limit");
+    }
+    sources.push({ name: "projection.json", size: evtxProjection.size,
+      sha256: await sha256Bytes(await evtxProjection.arrayBuffer()) });
+    parts.push(evtxProjection);
+    archiveMetadata = { kind: "evtx-projection", sources };
+  } else {
+    const acquisition = doc.custody_events[0];
+    archiveMetadata = { actor: acquisition.actor, collectedAt: acquisition.timestamp, sources };
+  }
+  const metadata = encoder.encode(JSON.stringify(archiveMetadata));
+  const length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, metadata.length);
   const plaintext = new Blob([length, metadata, ...parts]);
   if (plaintext.size + PREFIX_BYTES + 16 > MAX_ARCHIVE_BYTES) throw Error("Archive size limit exceeded");
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -78,6 +91,18 @@ export async function openEvidenceArchive(blob, passphrase) {
     return new File([bytes], source.name);
   });
   if (offset !== plaintext.length) throw Error("Unexpected archive data");
+  if (metadata.kind === "evtx-projection") {
+    if (files.length !== 2 ||
+        await sha256Bytes(await files[1].arrayBuffer()) !== metadata.sources[1].sha256) {
+      throw Error("Restored EVTX projection does not match archive metadata");
+    }
+    const restored = await importEvtxProjection(files[0], files[1]);
+    if (restored.doc.evidence[0].sha256 !== metadata.sources[0].sha256) {
+      throw Error("Restored original hash does not match archive metadata");
+    }
+    return restored;
+  }
+  if (metadata.kind !== undefined) throw Error("Unsupported archive source kind");
   const restored = await ingestEvidence(files, metadata);
   if (restored.doc.evidence.some((source, index) => source.sha256 !== metadata.sources[index].sha256)) {
     throw Error("Restored original hash does not match archive metadata");

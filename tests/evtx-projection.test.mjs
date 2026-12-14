@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { importEvtxProjection } from "../web/evtx-projection.mjs";
+import { openEvidenceArchive, sealEvidenceArchive } from "../web/evidence-archive.mjs";
 import { reviewCase } from "../web/engine.mjs";
 import { sha256Bytes } from "../web/hashing.mjs";
 
@@ -21,6 +22,17 @@ const projection = async () => ({
   records: [{ record_number: 1, byte_offset: 4608, timestamp_utc: "2026-12-11T12:03:04.123456+00:00", event_id: 42 }]
 });
 const json = value => new File([JSON.stringify(value)], "projection.json");
+
+test("EVTX archive recovers the original and projection and rebuilds the verified timeline", async () => {
+  const batch = await importEvtxProjection(source, json(await projection()));
+  const passphrase = "synthetic-test-passphrase";
+  const archive = await sealEvidenceArchive(batch, passphrase);
+  const restored = await openEvidenceArchive(archive, passphrase);
+  assert.deepEqual(restored.doc, batch.doc);
+  assert.deepEqual(new Uint8Array(await restored.originals.values().next().value.arrayBuffer()), raw);
+  assert.equal(await restored.evtxProjection.text(), await batch.evtxProjection.text());
+  await assert.rejects(openEvidenceArchive(archive, "incorrect-test-passphrase"), /authentication failed/);
+});
 
 test("EVTX projection verifies source bytes and preserves original precision without inferring correlations", async () => {
   const report = await importEvtxProjection(source, json(await projection()));

@@ -338,9 +338,6 @@ $("saveArchive").addEventListener("click", async () => {
   $("archivePassphrase").value = "";
   try {
     if (!imported) throw Error("Import original files before exporting an archive");
-    if (imported.doc.evidence.some(item => item.format === "evtx-projection")) {
-      throw Error("EVTX projection reviews are not supported by encrypted archive recovery");
-    }
     const archive = await sealEvidenceArchive(imported, passphrase);
     const url = URL.createObjectURL(archive);
     const link = element("a");
