@@ -1,0 +1,103 @@
+"""Compare public EVTX fixture records against the independent Windows reader."""
+from base64 import b64decode
+from collections import Counter
+from datetime import datetime, timezone
+from hashlib import file_digest
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from time import perf_counter
+from xml.etree import ElementTree as ET
+
+from Evtx.Evtx import Evtx
+from inspect_headers import inspect
+
+NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
+FIXTURE_SHA256 = "ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e"
+
+
+def node_payload(node):
+    text = node.text or ""
+    return (node.tag, tuple(sorted(node.attrib.items())), "" if len(node) and not text.strip() else text,
+            tuple(node_payload(child) for child in node))
+
+
+def timestamp(value):
+    # Both readers emit UTC values. Preserve 100-ns precision for the XML comparison.
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?(?:Z|\+00:00)", value)
+    if not match:
+        raise ValueError("Unexpected event XML timestamp")
+    epoch = datetime(1601, 1, 1, tzinfo=timezone.utc)
+    delta = datetime.fromisoformat(match[1] + "+00:00") - epoch
+    return (delta.days * 86400 + delta.seconds) * 10_000_000 + int((match[2] or "").ljust(7, "0"))
+
+
+def event_row(event):
+    system = event.find(NS + "System")
+    provider = system.find(NS + "Provider")
+    event_time = system.find(NS + "TimeCreated")
+    return {
+        "record": int(system.findtext(NS + "EventRecordID")),
+        "event": int(system.findtext(NS + "EventID")),
+        "provider": (provider.get("Name"), (provider.get("Guid") or "").lower()),
+        "timestamp": timestamp(event_time.attrib["SystemTime"]),
+        "payload": tuple(node_payload(child) for child in event
+                         if child.tag in (NS + "EventData", NS + "UserData")),
+    }
+
+
+def compare(independent, reference):
+    lhs = Counter(row["record"] for row in independent)
+    rhs = Counter(row["record"] for row in reference)
+    mismatch = {}
+    max_delta = None
+    if lhs == rhs and all(count == 1 for count in lhs.values()):
+        by_record = {row["record"]: row for row in reference}
+        mismatch = {key: sum(row[key] != by_record[row["record"]][key] for row in independent)
+                    for key in ("event", "provider", "payload")}
+        deltas = [abs(row["timestamp"] - by_record[row["record"]]["timestamp"])
+                  for row in independent]
+        max_delta = max(deltas, default=None)
+        mismatch["timestamp"] = sum(value > 10 for value in deltas)
+    return dict(windows_records=len(independent), python_records=len(reference),
+                missing_from_windows=sum((rhs - lhs).values()),
+                missing_from_python=sum((lhs - rhs).values()),
+                duplicate_windows_records=sum(count - 1 for count in lhs.values()),
+                duplicate_python_records=sum(count - 1 for count in rhs.values()),
+                max_timestamp_delta_100ns=max_delta, field_mismatches=mismatch)
+
+
+def main(path):
+    with path.open("rb") as fixture:
+        if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
+            raise ValueError("Public fixture digest mismatch")
+    start = perf_counter()
+    project = inspect(path, include_event_id=True)
+    with Evtx(str(path)) as source:
+        reference = [event_row(ET.fromstring(record.xml())) for record in source.records()]
+    python_ms = round((perf_counter() - start) * 1000, 2)
+    start = perf_counter()
+    command = Path(__file__).with_name("windows_event_xml.ps1")
+    output = subprocess.check_output(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(command), str(path)],
+        timeout=60,
+    )
+    independent = [event_row(ET.fromstring(b64decode(line, validate=True))) for line in output.splitlines()
+                   if line.strip()]
+    result = compare(independent, reference)
+    product_agrees = [(r["record_number"], r["event_id"]) for r in project["records"]] == [
+        (r["record"], r["event"]) for r in reference]
+    print(json.dumps(dict(result, product_projection_agrees=product_agrees,
+                          python_ms=python_ms, windows_ms=round((perf_counter() - start) * 1000, 2)),
+                     indent=2))
+    # The public fixture can be dirty. A decoder discrepancy is recorded as a failed gate.
+    return 0 if product_agrees and result["field_mismatches"] and not any(
+        result[field] for field in ("missing_from_windows", "missing_from_python",
+                                    "duplicate_windows_records", "duplicate_python_records")
+    ) and not any(result["field_mismatches"].values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(Path(sys.argv[1]).resolve(strict=True)))
