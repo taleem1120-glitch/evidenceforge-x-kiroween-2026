@@ -1,7 +1,7 @@
 name: CyberNext validation
 on:
   push:
-    branches: [commercial/cybernext-evidence-validation]
+    branches: [commercial/cybernext-evidence-validation, commercial/evtx-discrepancy-analysis]
 permissions:
   contents: read
 jobs:

@@ -70,6 +70,7 @@ test("EVTX projection verifies source bytes and preserves original precision wit
   const event = report.doc.events[0];
   assert.equal(event.timestamp, "2026-12-11T12:03:04.123Z");
   assert.equal(event.provenance.timestamp_as_recorded, "2026-12-11T12:03:04.123456+00:00");
+  assert.equal(event.provenance.native_filetime_100ns, fixture.getBigUint64(4624, true).toString());
   assert.equal(event.provenance.parse_confidence, "external_projection_unverified");
   assert.equal(reviewCase(report.doc).correlations.length, 0);
   assert.deepEqual(new Uint8Array(await report.originals.values().next().value.arrayBuffer()), raw);
