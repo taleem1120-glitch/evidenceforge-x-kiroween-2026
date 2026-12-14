@@ -44,7 +44,11 @@ export async function importEvtxProjection(original, projection, { fromArchive =
   if (!projection || projection.size < 1 || projection.size > MAX_PROJECTION_BYTES) {
     throw Error("Select a projection JSON file up to 4 MiB");
   }
-  const document = JSON.parse(await projection.text());
+  const projectionBytes = await projection.arrayBuffer();
+  if (projectionBytes.byteLength !== projection.size || projectionBytes.byteLength > MAX_PROJECTION_BYTES) {
+    throw Error("EVTX projection changed size during input");
+  }
+  const document = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(projectionBytes));
   if (document?.schema !== SCHEMA || typeof document.sha256 !== "string" || !HEX.test(document.sha256) ||
       typeof document.file_dirty !== "boolean" || document.size_bytes !== original.size ||
       !Array.isArray(document.records) || !document.records.length ||
@@ -105,6 +109,6 @@ export async function importEvtxProjection(original, projection, { fromArchive =
     events, links: [], custody_events: [] },
     // Archives supply an immutable in-memory File. Snapshot files selected from disk.
     originals: new Map([[id, fromArchive ? original.slice() : new Blob([bytes])]]),
-    evtxProjection: projection.slice()
+    evtxProjection: new Blob([projectionBytes])
   };
 }

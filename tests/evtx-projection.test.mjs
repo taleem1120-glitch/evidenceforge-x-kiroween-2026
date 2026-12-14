@@ -34,6 +34,22 @@ test("EVTX archive recovers the original and projection and rebuilds the verifie
   await assert.rejects(openEvidenceArchive(archive, "incorrect-test-passphrase"), /authentication failed/);
 });
 
+test("EVTX review archives the exact projection bytes that were validated", async () => {
+  const accepted = json(await projection());
+  const changed = json({ records: [] });
+  const externalProjection = {
+    size: accepted.size,
+    arrayBuffer: () => accepted.arrayBuffer(),
+    text: () => accepted.text(),
+    slice: () => changed,
+  };
+  const batch = await importEvtxProjection(source, externalProjection);
+  assert.equal(await batch.evtxProjection.text(), await accepted.text());
+  const archive = await sealEvidenceArchive(batch, "synthetic-test-passphrase");
+  const restored = await openEvidenceArchive(archive, "synthetic-test-passphrase");
+  assert.deepEqual(restored.doc, batch.doc);
+});
+
 test("EVTX originals above the legacy archive limit round-trip without changing source bytes", async () => {
   const large = new Uint8Array(3 * 1024 * 1024);
   large.set(raw);
