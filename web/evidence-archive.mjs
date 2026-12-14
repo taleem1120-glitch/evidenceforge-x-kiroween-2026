@@ -108,7 +108,7 @@ export async function openEvidenceArchive(blob, passphrase) {
         await sha256Bytes(await files[1].arrayBuffer()) !== metadata.sources[1].sha256) {
       throw Error("Restored EVTX projection does not match archive metadata");
     }
-    const restored = await importEvtxProjection(files[0], files[1]);
+    const restored = await importEvtxProjection(files[0], files[1], { fromArchive: true });
     if (restored.doc.evidence[0].sha256 !== metadata.sources[0].sha256) {
       throw Error("Restored original hash does not match archive metadata");
     }

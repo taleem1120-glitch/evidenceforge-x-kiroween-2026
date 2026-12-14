@@ -36,7 +36,7 @@ function nativeRecordEnd(data, offset, number) {
   return offset + length;
 }
 
-export async function importEvtxProjection(original, projection) {
+export async function importEvtxProjection(original, projection, { fromArchive = false } = {}) {
   if (!original || !/\.evtx$/i.test(original.name) || original.name.length > 250 ||
       original.size < 4096 || original.size > MAX_ORIGINAL_BYTES) {
     throw Error("Select an original EVTX file between 4 KiB and 32 MiB");
@@ -103,7 +103,8 @@ export async function importEvtxProjection(original, projection) {
     doc: { case_id: "evtx-projection-review", evidence: [{ id, source: original.name, sha256,
       format: "evtx-projection", size_bytes: original.size, file_dirty: document.file_dirty }],
     events, links: [], custody_events: [] },
-    originals: new Map([[id, new Blob([bytes])]]),
+    // Archives supply an immutable in-memory File. Snapshot files selected from disk.
+    originals: new Map([[id, fromArchive ? original.slice() : new Blob([bytes])]]),
     evtxProjection: projection.slice()
   };
 }
