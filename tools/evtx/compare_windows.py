@@ -12,7 +12,7 @@ from time import perf_counter
 from xml.etree import ElementTree as ET
 
 from Evtx.Evtx import Evtx
-from inspect_headers import inspect
+from inspect_headers import extract_projection
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 FIXTURE_SHA256 = "ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e"
@@ -74,9 +74,13 @@ def main(path):
         if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
             raise ValueError("Public fixture digest mismatch")
     start = perf_counter()
-    project = inspect(path, include_event_id=True)
+    projected = []
     with Evtx(str(path)) as source:
-        reference = [event_row(ET.fromstring(record.xml())) for record in source.records()]
+        reference = []
+        for record in source.records():
+            xml = record.xml()
+            reference.append(event_row(ET.fromstring(xml)))
+            projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
     python_ms = round((perf_counter() - start) * 1000, 2)
     start = perf_counter()
     command = Path(__file__).with_name("windows_event_xml.ps1")
@@ -87,8 +91,10 @@ def main(path):
     independent = [event_row(ET.fromstring(b64decode(line, validate=True))) for line in output.splitlines()
                    if line.strip()]
     result = compare(independent, reference)
-    product_agrees = [(r["record_number"], r["event_id"]) for r in project["records"]] == [
-        (r["record"], r["event"]) for r in reference]
+    with path.open("rb") as fixture:
+        if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
+            raise ValueError("Public fixture changed during comparison")
+    product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     print(json.dumps(dict(result, product_projection_agrees=product_agrees,
                           python_ms=python_ms, windows_ms=round((perf_counter() - start) * 1000, 2)),
                      indent=2))
