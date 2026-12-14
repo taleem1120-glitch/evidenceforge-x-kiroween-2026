@@ -8,6 +8,7 @@ const raw = new Uint8Array(4096 + 65536);
 raw.set([69, 108, 102, 70, 105, 108, 101, 0]);
 raw.set([69, 108, 102, 67, 104, 110, 107, 0], 4096);
 const fixture = new DataView(raw.buffer);
+fixture.setUint32(4096 + 0x30, 512 + 28, true);
 fixture.setUint32(4608, 0x2a2a, true);
 fixture.setUint32(4612, 28, true);
 fixture.setBigUint64(4616, 1n, true);
@@ -47,6 +48,17 @@ test("EVTX projection rejects record identifiers inconsistent with native source
   const report = await projection();
   report.records[0].record_number = 2;
   await assert.rejects(importEvtxProjection(source, json(report)), /native EVTX record/);
+});
+
+test("EVTX projection rejects records outside the used chunk area", async () => {
+  const clipped = raw.slice();
+  new DataView(clipped.buffer).setUint32(4096 + 0x30, 512, true);
+  const report = await projection();
+  report.sha256 = await sha256Bytes(clipped);
+  await assert.rejects(
+    importEvtxProjection(new File([clipped], "synthetic.evtx"), json(report)),
+    /invalid native EVTX record boundary/,
+  );
 });
 
 

@@ -11,6 +11,7 @@ const EVTX_MAGIC = Uint8Array.of(69, 108, 102, 70, 105, 108, 101, 0);
 const FILE_HEADER_BYTES = 4096;
 const CHUNK_BYTES = 65536;
 const CHUNK_HEADER_BYTES = 512;
+const CHUNK_FREE_SPACE_OFFSET = 0x30;
 const MIN_RECORD_BYTES = 28;
 const UNIX_EPOCH_FILETIME = 116444736000000000n;
 const FILETIME_TICKS_PER_MS = 10000n;
@@ -27,7 +28,8 @@ function nativeRecordEnd(data, offset, number) {
     throw Error("Projection does not match the native EVTX record header");
   }
   const length = data.getUint32(offset + 4, true);
-  if (length < MIN_RECORD_BYTES || offset + length > chunkEnd ||
+  const usedEnd = chunk + data.getUint32(chunk + CHUNK_FREE_SPACE_OFFSET, true);
+  if (usedEnd > chunkEnd || length < MIN_RECORD_BYTES || offset + length > usedEnd ||
       data.getUint32(offset + length - 4, true) !== length) {
     throw Error("Projection points to an invalid native EVTX record boundary");
   }

@@ -24,6 +24,6 @@ Generate an event projection with `python tools/evtx/inspect_headers.py SYSTEM.e
 
 The browser limit is 5,000 projected records, 32 MiB for the original and 4 MiB for projection JSON. The browser uses millisecond display resolution and retains the supplied source timestamp in provenance. Current EVTX review supports downloading original bytes and exporting JSON review only. Encrypted archive recovery does not cover this import path.
 
-The browser also validates each projected record number and offset against the native EVTX record header and size trailer. The projection can still omit events or report incorrect decoded timestamps, event IDs or payload values. Re-run the offline extractor independently to validate those fields.
+The browser also validates each projected record number and offset against the native EVTX record header and size trailer. The record must end within the chunk's used area, as declared by its native free-space offset. The projection can still omit events or report incorrect decoded timestamps, event IDs or payload values. Re-run the offline extractor independently to validate those fields.
 
 Timeline display now uses the native record FILETIME at millisecond resolution. A difference greater than one millisecond between the supplied projection time and the native header rejects the import. The one-millisecond margin accounts for rounding by the offline Python extractor. The external timestamp is preserved for review.
