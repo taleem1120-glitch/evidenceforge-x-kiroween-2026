@@ -2,8 +2,8 @@ import { normalizeTime } from "./engine.mjs";
 import { sha256Bytes } from "./hashing.mjs";
 
 const SCHEMA = "evidenceforge.evtx-event-projection.v1";
-const MAX_ORIGINAL_BYTES = 32 * 1024 * 1024;
-const MAX_PROJECTION_BYTES = 4 * 1024 * 1024;
+export const MAX_ORIGINAL_BYTES = 32 * 1024 * 1024;
+export const MAX_PROJECTION_BYTES = 4 * 1024 * 1024;
 const MAX_RECORDS = 5000;
 const HEX = /^[a-f0-9]{64}$/;
 const EVTX_MAGIC = Uint8Array.of(69, 108, 102, 70, 105, 108, 101, 0);

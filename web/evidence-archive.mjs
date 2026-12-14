@@ -1,10 +1,12 @@
 import { ingestEvidence } from "./ingestion.mjs";
-import { importEvtxProjection } from "./evtx-projection.mjs";
+import { importEvtxProjection, MAX_ORIGINAL_BYTES, MAX_PROJECTION_BYTES } from "./evtx-projection.mjs";
 import { sha256Bytes } from "./hashing.mjs";
 
 const VERSION = new TextEncoder().encode("EFX-ARCHIVE-1");
+const EVTX_VERSION = new TextEncoder().encode("EFX-ARCHIVE-2");
 const PREFIX_BYTES = VERSION.length + 16 + 12;
 const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+const MAX_EVTX_ARCHIVE_BYTES = MAX_ORIGINAL_BYTES + MAX_PROJECTION_BYTES + 64 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -29,7 +31,7 @@ export async function sealEvidenceArchive(batch, passphrase) {
   let archiveMetadata;
   if (doc.evidence.some(item => item.format === "evtx-projection")) {
     if (sources.length !== 1 || !evtxProjection || evtxProjection.size < 1 ||
-        parts[0].size + evtxProjection.size > MAX_ARCHIVE_BYTES) {
+        parts[0].size > MAX_ORIGINAL_BYTES || evtxProjection.size > MAX_PROJECTION_BYTES) {
       throw Error("EVTX original and projection must fit the archive size limit");
     }
     sources.push({ name: "projection.json", size: evtxProjection.size,
@@ -44,11 +46,15 @@ export async function sealEvidenceArchive(batch, passphrase) {
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, metadata.length);
   const plaintext = new Blob([length, metadata, ...parts]);
-  if (plaintext.size + PREFIX_BYTES + 16 > MAX_ARCHIVE_BYTES) throw Error("Archive size limit exceeded");
+  const archiveSize = plaintext.size + PREFIX_BYTES + 16;
+  const expanded = archiveMetadata.kind === "evtx-projection" && archiveSize > MAX_ARCHIVE_BYTES;
+  if (archiveSize > (expanded ? MAX_EVTX_ARCHIVE_BYTES : MAX_ARCHIVE_BYTES)) {
+    throw Error("Archive size limit exceeded");
+  }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const prefix = new Uint8Array(PREFIX_BYTES);
-  prefix.set(VERSION);
+  prefix.set(expanded ? EVTX_VERSION : VERSION);
   prefix.set(salt, VERSION.length);
   prefix.set(iv, VERSION.length + salt.length);
   const key = await keyFor(passphrase, salt, "encrypt");
@@ -58,11 +64,17 @@ export async function sealEvidenceArchive(batch, passphrase) {
 }
 
 export async function openEvidenceArchive(blob, passphrase) {
-  if (!blob || blob.size < PREFIX_BYTES + 20 || blob.size > MAX_ARCHIVE_BYTES) {
+  if (!blob || blob.size < PREFIX_BYTES + 20 || blob.size > MAX_EVTX_ARCHIVE_BYTES) {
     throw Error("Unsupported archive size");
   }
+  const header = new Uint8Array(await blob.slice(0, VERSION.length).arrayBuffer());
+  const expanded = EVTX_VERSION.every((byte, index) => header[index] === byte);
+  if (!expanded && !VERSION.every((byte, index) => header[index] === byte)) {
+    throw Error("Unsupported archive version");
+  }
+  if (!expanded && blob.size > MAX_ARCHIVE_BYTES) throw Error("Unsupported archive size");
   const raw = new Uint8Array(await blob.arrayBuffer());
-  if (!VERSION.every((byte, index) => raw[index] === byte)) throw Error("Unsupported archive version");
+  if (!header.every((byte, index) => raw[index] === byte)) throw Error("Unsupported archive version");
   const prefix = raw.subarray(0, PREFIX_BYTES);
   const salt = raw.subarray(VERSION.length, VERSION.length + 16);
   const iv = raw.subarray(VERSION.length + 16, PREFIX_BYTES);
@@ -102,7 +114,7 @@ export async function openEvidenceArchive(blob, passphrase) {
     }
     return restored;
   }
-  if (metadata.kind !== undefined) throw Error("Unsupported archive source kind");
+  if (expanded || metadata.kind !== undefined) throw Error("Unsupported archive source kind");
   const restored = await ingestEvidence(files, metadata);
   if (restored.doc.evidence.some((source, index) => source.sha256 !== metadata.sources[index].sha256)) {
     throw Error("Restored original hash does not match archive metadata");
