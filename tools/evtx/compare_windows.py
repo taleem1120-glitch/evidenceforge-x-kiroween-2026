@@ -6,6 +6,7 @@ from hashlib import file_digest
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 from time import perf_counter
@@ -48,11 +49,53 @@ def event_row(event):
     }
 
 
+def payload_view(nodes, *, attributes=True, text=True, local_names=False, spacing=False):
+    def walk(node):
+        tag, attrs, value, children = node
+        if local_names:
+            tag = tag.rsplit("}", 1)[-1]
+        if spacing:
+            value = " ".join(value.split())
+        return (tag, attrs if attributes else (), value if text else "",
+                tuple(walk(child) for child in children))
+    return tuple(walk(node) for node in nodes)
+
+
+def discrepancy_diagnostics(pairs):
+    payload = Counter()
+    timing = Counter()
+    signed_deltas = Counter()
+    for windows, python in pairs:
+        left, right = windows["payload"], python["payload"]
+        if left != right:
+            options = {
+                "equal_without_attributes": {"attributes": False},
+                "equal_without_text": {"text": False},
+                "equal_without_namespace": {"local_names": True},
+                "equal_after_whitespace_collapse": {"spacing": True},
+                "same_element_structure": {"attributes": False, "text": False},
+            }
+            for label, settings in options.items():
+                payload[label] += payload_view(left, **settings) == payload_view(right, **settings)
+            if bool(left) != bool(right):
+                payload["payload_present_in_one_reader_only"] += 1
+        w, p, header = windows["timestamp"], python["timestamp"], python["native_header_time"]
+        signed_deltas[w - p] += 1
+        timing["windows_xml_equals_raw_header"] += w == header
+        timing["python_xml_equals_raw_header"] += p == header
+        timing["windows_xml_within_one_microsecond_of_header"] += abs(w - header) <= 10
+        timing["python_xml_within_one_microsecond_of_header"] += abs(p - header) <= 10
+    return dict(payload_diagnostics=dict(payload),
+                timestamp_diagnostics=dict(timing),
+                windows_minus_python_xml_100ns=dict(sorted(signed_deltas.items())))
+
+
 def compare(independent, reference):
     lhs = Counter(row["record"] for row in independent)
     rhs = Counter(row["record"] for row in reference)
     mismatch = {}
     max_delta = None
+    diagnostics = {}
     if lhs == rhs and all(count == 1 for count in lhs.values()):
         by_record = {row["record"]: row for row in reference}
         mismatch = {key: sum(row[key] != by_record[row["record"]][key] for row in independent)
@@ -61,25 +104,30 @@ def compare(independent, reference):
                   for row in independent]
         max_delta = max(deltas, default=None)
         mismatch["timestamp"] = sum(value > 10 for value in deltas)
+        diagnostics = discrepancy_diagnostics((row, by_record[row["record"]]) for row in independent)
     return dict(windows_records=len(independent), python_records=len(reference),
                 missing_from_windows=sum((rhs - lhs).values()),
                 missing_from_python=sum((lhs - rhs).values()),
                 duplicate_windows_records=sum(count - 1 for count in lhs.values()),
                 duplicate_python_records=sum(count - 1 for count in rhs.values()),
-                max_timestamp_delta_100ns=max_delta, field_mismatches=mismatch)
+                max_timestamp_delta_100ns=max_delta, field_mismatches=mismatch, **diagnostics)
 
 
 def main(path):
     with path.open("rb") as fixture:
         if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
             raise ValueError("Public fixture digest mismatch")
+        fixture.seek(0)
+        source_bytes = fixture.read()
     start = perf_counter()
     projected = []
     with Evtx(str(path)) as source:
         reference = []
         for record in source.records():
             xml = record.xml()
-            reference.append(event_row(ET.fromstring(xml)))
+            row = event_row(ET.fromstring(xml))
+            row["native_header_time"] = struct.unpack_from("<Q", source_bytes, record.offset() + 16)[0]
+            reference.append(row)
             projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
     python_ms = round((perf_counter() - start) * 1000, 2)
     start = perf_counter()
