@@ -1,4 +1,5 @@
 import unittest
+from itertools import product
 from xml.etree import ElementTree as ET
 from native_legacy_xml import NS, render_verified_payload
 
@@ -41,6 +42,19 @@ class NativeLegacyXmlTests(unittest.TestCase):
         for after in (payload(("Binary", "00"), ("Data", "x")), payload(("Other", "x"))):
             with self.assertRaises(ValueError):
                 render_verified_payload(XML, BEFORE, after)
+
+    def test_preserve_carriage_returns_and_mixed_whitespace(self):
+        value = "first\rsecond\r\nthird\n\tlast"
+        root = ET.fromstring(render_verified_payload(XML, BEFORE, payload(("Data", value))))
+        self.assertEqual(root.find(NS + "EventData")[0].text, value)
+
+    def test_exhaustive_short_native_text_round_trips(self):
+        alphabet = ("\r", "\n", "\t", " ", "<", "&", "ع", "😀")
+        for chars in product(alphabet, repeat=3):
+            value = "".join(chars)
+            with self.subTest(value=value):
+                root = ET.fromstring(render_verified_payload(XML, BEFORE, payload(("Data", value))))
+                self.assertEqual(root.find(NS + "EventData")[0].text, value)
 
     def test_reject_invalid_xml_character(self):
         with self.assertRaises(ET.ParseError):

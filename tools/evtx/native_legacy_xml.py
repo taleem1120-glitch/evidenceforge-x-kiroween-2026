@@ -33,6 +33,12 @@ def render_verified_payload(xml, before, after):
         target.remove(child)
     for tag, _, value, _ in after[0][3]:
         ET.SubElement(target, tag).text = value
-    rendered = ET.tostring(event, encoding="unicode")
-    ET.fromstring(rendered)  # Reject XML-invalid native strings instead of dropping them.
+    # XML parsers normalize literal CR and CRLF in text. A character
+    # reference retains the original native UTF-16 string on reparse.
+    rendered = ET.tostring(event, encoding="unicode").replace("\r", "&#13;")
+    reparsed = ET.fromstring(rendered)  # Reject invalid XML characters.
+    actual = tuple((child.tag, (), child.text or "", ())
+                   for child in reparsed.find(NS + "EventData"))
+    if actual != after[0][3]:
+        raise ValueError("Native payload changed during XML round-trip")
     return rendered
