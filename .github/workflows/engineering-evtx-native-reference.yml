@@ -1,0 +1,53 @@
+name: Engineering EVTX native reference
+on:
+  push:
+    branches: [engineering/evtx-native-rendered-candidate]
+    paths:
+      - 'tools/evtx/**'
+      - '.github/workflows/engineering-evtx-native-reference.yml'
+permissions:
+  contents: read
+jobs:
+  windows-reference:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/evtx
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/evtx/requirements.txt
+      - run: python -m unittest discover -s tools/evtx -p test_windows_comparison.py -v
+      - run: python -m unittest discover -s tools/evtx -p test_native_legacy_xml.py -v
+      - name: Original strict gate (unchanged comparator)
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'system.evtx'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/williballenthin/python-evtx/27b747aa298e78edfa94f16bfa3045b371242cc6/tests/data/system.evtx' -OutFile $fixture -TimeoutSec 25
+          $hash = (Get-FileHash -Algorithm SHA256 $fixture).Hash.ToLowerInvariant()
+          if ($hash -ne 'ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e') { throw 'Fixture SHA-256 mismatch' }
+          python tools/evtx/compare_windows.py $fixture --capture-dir "$env:RUNNER_TEMP/evtx-reference" --revision $env:GITHUB_SHA
+          exit $LASTEXITCODE
+      - name: Separately verify native-rendered comparison
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $report = Get-Content "$env:RUNNER_TEMP/evtx-reference/comparison.json" -Raw | ConvertFrom-Json
+          $native = $report.native_rendered_comparison
+          if ($null -eq $native -or $null -eq $native.field_mismatches) { throw 'Missing candidate comparison' }
+          $native | ConvertTo-Json -Depth 15
+          foreach ($key in @('windows_records','python_records')) {
+            if ($native.$key -ne 1601) { throw "Record count mismatch: $key" }
+          }
+          foreach ($key in @('missing_from_windows','missing_from_python','duplicate_windows_records','duplicate_python_records','max_timestamp_delta_100ns')) {
+            if ($null -eq $native.$key -or $native.$key -ne 0) { throw "Nonzero or missing: $key" }
+          }
+          foreach ($key in @('event','provider','payload','timestamp')) {
+            if ($null -eq $native.field_mismatches.$key -or $native.field_mismatches.$key -ne 0) { throw "Mismatch: $key" }
+          }
+          if ($report.product_projection_agrees -ne $true) { throw 'Product projection mismatch' }
+          if ($native.timestamp_diagnostics.windows_xml_equals_raw_header -ne 1601 -or $native.timestamp_diagnostics.python_xml_equals_raw_header -ne 1601) { throw 'Raw timestamp mismatch' }
+          Write-Output 'PASS: native-rendered exact compared fields for pinned public fixture. Original gate status remains separate.'
