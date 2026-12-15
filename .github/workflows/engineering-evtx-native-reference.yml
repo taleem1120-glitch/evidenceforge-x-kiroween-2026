@@ -12,17 +12,18 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, Node 24
         with:
           persist-credentials: false
           sparse-checkout: tools/evtx
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6, Node 24
         with:
           python-version: '3.12'
       - run: python -m pip install -r tools/evtx/requirements.txt
       - run: python -m unittest discover -s tools/evtx -p test_windows_comparison.py -v
       - run: python -m unittest discover -s tools/evtx -p test_native_legacy_xml.py -v
       - run: python -m unittest discover -s tools/evtx -p test_native_reference_gate.py -v
+      - run: python -m unittest discover -s tools/evtx -p test_verify_reference_capture.py -v
       - name: Explicit native-rendered acceptance (legacy result retained)
         shell: pwsh
         run: |
@@ -54,3 +55,9 @@ jobs:
           if ($report.product_projection_agrees -ne $true) { throw 'Product projection mismatch' }
           if ($native.timestamp_diagnostics.windows_xml_equals_raw_header -ne 1601 -or $native.timestamp_diagnostics.python_xml_equals_raw_header -ne 1601) { throw 'Raw timestamp mismatch' }
           Write-Output 'PASS: native-rendered exact compared fields for pinned public fixture. Original gate status remains separate.'
+      - name: Verify capture hashes and print manifest in run log
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tools/evtx/verify_reference_capture.py "$env:RUNNER_TEMP/evtx-reference" --revision $env:GITHUB_SHA
+          exit $LASTEXITCODE
