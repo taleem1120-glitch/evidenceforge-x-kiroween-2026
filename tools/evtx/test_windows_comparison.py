@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from Evtx.Nodes import BinaryTypeNode, BooleanTypeNode, FiletimeTypeNode, Hex32TypeNode, Hex64TypeNode
 
-from compare_windows import decode_wstring_array, FIXTURE_SHA256, NS, compare, windows_style_variant_xml, format_filetime, timestamp, write_capture
+from compare_windows import decode_wstring_array, FIXTURE_SHA256, NS, compare, comparison_gate, windows_style_variant_xml, format_filetime, timestamp, write_capture
 
 
 class ComparisonTests(unittest.TestCase):
@@ -115,3 +115,24 @@ class ComparisonTests(unittest.TestCase):
             {"record": 1, "event_id": 7, "kind": "text_only"},
             {"record": 2, "event_id": 7, "kind": "structure_or_attributes"},
         ])
+
+    def test_gate_rejects_empty_or_duplicate_reference(self):
+        row = dict(record=1, event=2, provider=("Test", ""), timestamp=100, payload=(), native_header_time=100)
+        self.assertFalse(comparison_gate(compare([], [])))
+        self.assertFalse(comparison_gate(compare([row, row], [row, row])))
+        self.assertFalse(comparison_gate(compare([row], [])))
+
+    def test_gate_rejects_equal_xml_that_disagrees_with_native_header(self):
+        row = dict(record=1, event=2, provider=("Test", ""), timestamp=100, payload=(), native_header_time=100)
+        self.assertTrue(comparison_gate(compare([row], [row])))
+        wrong_header = dict(row, native_header_time=101)
+        self.assertFalse(comparison_gate(compare([row], [wrong_header])))
+        wrong_time = dict(row, timestamp=101)
+        self.assertFalse(comparison_gate(compare([row], [wrong_time])))
+
+    def test_semantic_match_does_not_clear_strict_payload_mismatch(self):
+        row = dict(record=1, event=2, provider=("Test", ""), timestamp=100, native_header_time=100,
+                   payload=((NS + "Data", (), "value", ()),))
+        other = dict(row, payload=((NS + "Data", (), "different", ()),))
+        self.assertFalse(comparison_gate(compare([row], [other])))
+        self.assertTrue(comparison_gate(compare([row], [row])))
