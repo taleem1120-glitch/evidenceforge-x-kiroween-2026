@@ -40,3 +40,9 @@ in BinXML. The strict gate uses this corrected rendering, requires zero
 timestamp delta (100 ns resolution) and still rejects all payload mismatches.
 The untouched upstream comparison and byte-equivalence diagnostics remain
 available in the report.
+
+The second rendering now also formats native Boolean, Binary, Hex32 and Hex64
+substitutions in the spelling observed in Windows on the pinned public fixture.
+Plain string values are retained, including text that could look like a Boolean
+or Base64. The strict check still treats structural differences as failures.
+Inspect the untouched upstream XML separately from `typed_variant_comparison`.

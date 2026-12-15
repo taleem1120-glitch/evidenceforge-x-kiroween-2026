@@ -5,9 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from Evtx.Nodes import FiletimeTypeNode
+from Evtx.Nodes import BinaryTypeNode, BooleanTypeNode, FiletimeTypeNode, Hex32TypeNode, Hex64TypeNode
 
-from compare_windows import FIXTURE_SHA256, NS, compare, exact_filetime_xml, format_filetime, timestamp, write_capture
+from compare_windows import FIXTURE_SHA256, NS, compare, windows_style_variant_xml, format_filetime, timestamp, write_capture
 
 
 class ComparisonTests(unittest.TestCase):
@@ -60,9 +60,23 @@ class ComparisonTests(unittest.TestCase):
         record = Mock()
         record.xml.side_effect = lambda: FiletimeTypeNode.string(node)
 
-        self.assertEqual(exact_filetime_xml(record), "2012-03-14T04:17:43.3545631Z")
+        self.assertEqual(windows_style_variant_xml(record), "2012-03-14T04:17:43.3545631Z")
         node.unpack_qword.assert_called_once_with(0)
         self.assertIs(FiletimeTypeNode.string, original_renderer)
+
+    def test_typed_variants_use_original_values_without_rewriting_ordinary_text(self):
+        node = Mock()
+        node.int32.return_value = -1
+        node.binary.return_value = b"\x00\xff"
+        node.hex.return_value = b"\x01\x02\x00\x00"
+        record = Mock()
+        record.xml.side_effect = lambda: (
+            BooleanTypeNode.string(node), BinaryTypeNode.string(node),
+            Hex32TypeNode.string(node), Hex64TypeNode.string(node), "False",
+        )
+        self.assertEqual(windows_style_variant_xml(record), ("true", "00FF", "0x201", "0x201", "False"))
+        node.int32.return_value = 0
+        self.assertEqual(windows_style_variant_xml(record)[0], "false")
 
     def test_capture_manifest_binds_revision_and_artifact_bytes(self):
         with TemporaryDirectory() as root:

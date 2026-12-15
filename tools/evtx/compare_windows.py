@@ -16,7 +16,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from Evtx.Evtx import Evtx
-from Evtx.Nodes import FiletimeTypeNode
+from Evtx.Nodes import BinaryTypeNode, BooleanTypeNode, FiletimeTypeNode, Hex32TypeNode, Hex64TypeNode
 from inspect_headers import extract_projection
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
@@ -47,13 +47,28 @@ def format_filetime(ticks):
     return f"{moment.isoformat(timespec='seconds')[:-6]}.{fraction:07d}Z"
 
 
-def exact_filetime_xml(record):
+def windows_style_variant_xml(record):
     # Limit the renderer override to the offline comparator. The original
     # reader output is captured separately and can be audited independently.
     def native_text(node):
         return format_filetime(node.unpack_qword(0))
 
-    with patch.object(FiletimeTypeNode, "string", native_text):
+    def boolean_text(node):
+        return "true" if node.int32() != 0 else "false"
+
+    def binary_text(node):
+        return node.binary().hex().upper()
+
+    def hex_text(node):
+        return hex(int.from_bytes(node.hex(), "little"))
+
+    with (
+        patch.object(FiletimeTypeNode, "string", native_text),
+        patch.object(BooleanTypeNode, "string", boolean_text),
+        patch.object(BinaryTypeNode, "string", binary_text),
+        patch.object(Hex32TypeNode, "string", hex_text),
+        patch.object(Hex64TypeNode, "string", hex_text),
+    ):
         return record.xml()
 
 
@@ -208,7 +223,7 @@ def main(path, capture_dir=None, revision=None):
                 row = event_row(ET.fromstring(xml))
                 row["native_header_time"] = struct.unpack_from("<Q", source_bytes, record.offset() + 16)[0]
                 reference.append(row)
-                rendered = exact_filetime_xml(record)
+                rendered = windows_style_variant_xml(record)
                 exact_row = event_row(ET.fromstring(rendered))
                 exact_row["native_header_time"] = row["native_header_time"]
                 exact_reference.append(exact_row)
@@ -230,7 +245,7 @@ def main(path, capture_dir=None, revision=None):
                    if line.strip()]
     result = compare(independent, reference)
     exact_result = compare(independent, exact_reference)
-    result["exact_filetime_comparison"] = exact_result
+    result["typed_variant_comparison"] = exact_result
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
     result_json = json.dumps(result, indent=2) + "\n"
@@ -241,7 +256,7 @@ def main(path, capture_dir=None, revision=None):
         write_capture(capture_dir, revision, {
             "windows-xml.b64": output,
             "python-xml.b64": b"\n".join(python_xml) + b"\n",
-            "python-exact-filetime-xml.b64": b"\n".join(exact_xml) + b"\n",
+            "python-typed-variant-xml.b64": b"\n".join(exact_xml) + b"\n",
             "native-filetime.json": (json.dumps(times) + "\n").encode(),
             "comparison.json": result_json.encode(),
         })
