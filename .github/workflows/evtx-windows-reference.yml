@@ -27,4 +27,14 @@ jobs:
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP 'system.evtx'
           Invoke-WebRequest 'https://raw.githubusercontent.com/williballenthin/python-evtx/27b747aa298e78edfa94f16bfa3045b371242cc6/tests/data/system.evtx' -OutFile $fixture -TimeoutSec 25
-          python tools/evtx/compare_windows.py $fixture
+          $hash = (Get-FileHash -Algorithm SHA256 $fixture).Hash.ToLowerInvariant()
+          if ($hash -ne 'ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e') { throw 'Public fixture SHA-256 mismatch' }
+          python tools/evtx/compare_windows.py $fixture --capture-dir "$env:RUNNER_TEMP/evtx-reference" --revision $env:GITHUB_SHA
+      - name: Preserve reference data even when the strict comparison fails
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: evtx-reference-${{ github.sha }}
+          path: ${{ runner.temp }}/evtx-reference/
+          if-no-files-found: warn
+          retention-days: 14

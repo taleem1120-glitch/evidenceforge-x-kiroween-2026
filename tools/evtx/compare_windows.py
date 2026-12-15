@@ -1,15 +1,16 @@
 """Compare public EVTX fixture records against the independent Windows reader."""
+import argparse
 from base64 import b64decode, b64encode
 from binascii import Error as EncodingError
 from collections import Counter
-from datetime import datetime, timezone
-from hashlib import file_digest
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import struct
 import subprocess
-import sys
+from tempfile import TemporaryDirectory
 from time import perf_counter
 from xml.etree import ElementTree as ET
 
@@ -17,6 +18,9 @@ from Evtx.Evtx import Evtx
 from inspect_headers import extract_projection
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
+FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
+FIXTURE_SIZE = 1_118_208
+MAX_CAPTURE_BYTES = 32 * 1024 * 1024
 FIXTURE_SHA256 = "ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e"
 
 
@@ -31,9 +35,14 @@ def timestamp(value):
     match = re.fullmatch(r"(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?(?:Z|\+00:00)", value)
     if not match:
         raise ValueError("Unexpected event XML timestamp")
-    epoch = datetime(1601, 1, 1, tzinfo=timezone.utc)
-    delta = datetime.fromisoformat(match[1] + "+00:00") - epoch
+    delta = datetime.fromisoformat(match[1] + "+00:00") - FILETIME_EPOCH
     return (delta.days * 86400 + delta.seconds) * 10_000_000 + int((match[2] or "").ljust(7, "0"))
+
+
+def format_filetime(ticks):
+    seconds, fraction = divmod(ticks, 10_000_000)
+    moment = FILETIME_EPOCH + timedelta(seconds=seconds)
+    return f"{moment.isoformat(timespec='seconds')[:-6]}.{fraction:07d}Z"
 
 
 def event_row(event):
@@ -96,6 +105,7 @@ def discrepancy_diagnostics(pairs):
     payload = Counter()
     timing = Counter()
     signed_deltas = Counter()
+    residuals = []
     for windows, python in pairs:
         left, right = windows["payload"], python["payload"]
         if left != right:
@@ -108,7 +118,11 @@ def discrepancy_diagnostics(pairs):
             }
             for label, settings in options.items():
                 payload[label] += payload_view(left, **settings) == payload_view(right, **settings)
-            payload["exact_bytes_equal_for_explicit_binary_fields"] += binary_only_equivalent(left, right)
+            binary_equivalent = binary_only_equivalent(left, right)
+            payload["exact_bytes_equal_for_explicit_binary_fields"] += binary_equivalent
+            if not binary_equivalent:
+                kind = "text_only" if payload_view(left, text=False) == payload_view(right, text=False) else "structure_or_attributes"
+                residuals.append({"record": python["record"], "event_id": python["event"], "kind": kind})
             if bool(left) != bool(right):
                 payload["payload_present_in_one_reader_only"] += 1
         w, p, header = windows["timestamp"], python["timestamp"], python["native_header_time"]
@@ -119,6 +133,7 @@ def discrepancy_diagnostics(pairs):
         timing["python_xml_within_one_microsecond_of_header"] += abs(p - header) <= 10
     return dict(payload_diagnostics=dict(payload),
                 timestamp_diagnostics=dict(timing),
+                unresolved_payload_records=sorted(residuals, key=lambda row: row["record"]),
                 windows_minus_python_xml_100ns=dict(sorted(signed_deltas.items())))
 
 
@@ -145,40 +160,70 @@ def compare(independent, reference):
                 max_timestamp_delta_100ns=max_delta, field_mismatches=mismatch, **diagnostics)
 
 
-def main(path):
+def write_capture(directory, revision, outputs):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
+        raise ValueError("A full Git commit SHA is required for a capture")
+    if any(len(content) > MAX_CAPTURE_BYTES for content in outputs.values()):
+        raise ValueError("Reference capture exceeds the size limit")
+    directory.mkdir(parents=True, exist_ok=False)
+    for name, content in outputs.items():
+        (directory / name).write_bytes(content)
+    manifest = {"revision": revision, "fixture_sha256": FIXTURE_SHA256,
+                "fixture_size": FIXTURE_SIZE,
+                "files": {name: {"sha256": sha256(content).hexdigest(), "size": len(content)}
+                          for name, content in sorted(outputs.items())}}
+    (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def main(path, capture_dir=None, revision=None):
     with path.open("rb") as fixture:
-        if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
-            raise ValueError("Public fixture digest mismatch")
-        fixture.seek(0)
-        source_bytes = fixture.read()
+        source_bytes = fixture.read(FIXTURE_SIZE + 1)
+    if len(source_bytes) != FIXTURE_SIZE or sha256(source_bytes).hexdigest() != FIXTURE_SHA256:
+        raise ValueError("Public fixture digest or size mismatch")
+
     start = perf_counter()
     projected = []
-    with Evtx(str(path)) as source:
-        reference = []
-        for record in source.records():
-            xml = record.xml()
-            row = event_row(ET.fromstring(xml))
-            row["native_header_time"] = struct.unpack_from("<Q", source_bytes, record.offset() + 16)[0]
-            reference.append(row)
-            projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
-    python_ms = round((perf_counter() - start) * 1000, 2)
-    start = perf_counter()
-    command = Path(__file__).with_name("windows_event_xml.ps1")
-    output = subprocess.check_output(
-        ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(command), str(path)],
-        timeout=60,
-    )
+    reference = []
+    python_xml = []
+    with TemporaryDirectory() as temp:
+        retained = Path(temp) / "system.evtx"
+        retained.write_bytes(source_bytes)
+        with Evtx(str(retained)) as source:
+            for record in source.records():
+                xml = record.xml()
+                row = event_row(ET.fromstring(xml))
+                row["native_header_time"] = struct.unpack_from("<Q", source_bytes, record.offset() + 16)[0]
+                reference.append(row)
+                projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
+                if capture_dir:
+                    python_xml.append(b64encode(xml.encode("utf-8")))
+        python_ms = round((perf_counter() - start) * 1000, 2)
+        start = perf_counter()
+        command = Path(__file__).with_name("windows_event_xml.ps1")
+        output = subprocess.check_output(
+            ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(command), str(retained)],
+            timeout=60,
+        )
+    windows_ms = round((perf_counter() - start) * 1000, 2)
+    if len(output) > MAX_CAPTURE_BYTES:
+        raise ValueError("Windows XML capture exceeds the size limit")
     independent = [event_row(ET.fromstring(b64decode(line, validate=True))) for line in output.splitlines()
                    if line.strip()]
     result = compare(independent, reference)
-    with path.open("rb") as fixture:
-        if file_digest(fixture, "sha256").hexdigest() != FIXTURE_SHA256:
-            raise ValueError("Public fixture changed during comparison")
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
-    print(json.dumps(dict(result, product_projection_agrees=product_agrees,
-                          python_ms=python_ms, windows_ms=round((perf_counter() - start) * 1000, 2)),
-                     indent=2))
-    # The public fixture can be dirty. A decoder discrepancy is recorded as a failed gate.
+    result.update(product_projection_agrees=product_agrees, python_ms=python_ms, windows_ms=windows_ms)
+    result_json = json.dumps(result, indent=2) + "\n"
+    print(result_json, end="")
+    if capture_dir:
+        times = [{"record": row["record"], "filetime_100ns": row["native_header_time"],
+                  "utc_exact": format_filetime(row["native_header_time"])} for row in reference]
+        write_capture(capture_dir, revision, {
+            "windows-xml.b64": output,
+            "python-xml.b64": b"\n".join(python_xml) + b"\n",
+            "native-filetime.json": (json.dumps(times) + "\n").encode(),
+            "comparison.json": result_json.encode(),
+        })
+    # Preserve the strict acceptance rule separately from semantic diagnostics.
     return 0 if product_agrees and result["field_mismatches"] and not any(
         result[field] for field in ("missing_from_windows", "missing_from_python",
                                     "duplicate_windows_records", "duplicate_python_records")
@@ -186,4 +231,11 @@ def main(path):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]).resolve(strict=True)))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--capture-dir", type=Path)
+    parser.add_argument("--revision")
+    options = parser.parse_args()
+    if bool(options.capture_dir) != bool(options.revision):
+        parser.error("--capture-dir and --revision must be supplied together")
+    raise SystemExit(main(options.fixture.resolve(strict=True), options.capture_dir, options.revision))

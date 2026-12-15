@@ -1,6 +1,10 @@
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from compare_windows import NS, compare, timestamp
+from compare_windows import FIXTURE_SHA256, NS, compare, format_filetime, timestamp, write_capture
 
 
 class ComparisonTests(unittest.TestCase):
@@ -40,3 +44,39 @@ class ComparisonTests(unittest.TestCase):
             b = dict(right, payload=((NS + tag, (), "ABH/", ()),))
             self.assertEqual(compare([a], [b])["payload_diagnostics"][
                 "exact_bytes_equal_for_explicit_binary_fields"], 0)
+
+    def test_native_filetime_formats_all_seven_fraction_digits(self):
+        original = "2012-03-14T04:17:43.3545631Z"
+        self.assertEqual(format_filetime(timestamp(original)), original)
+        self.assertEqual(format_filetime(0), "1601-01-01T00:00:00.0000000Z")
+
+    def test_capture_manifest_binds_revision_and_artifact_bytes(self):
+        with TemporaryDirectory() as root:
+            target = Path(root) / "capture"
+            fixture = {"comparison.json": b"{}"}
+            revision = "a" * 40
+            write_capture(target, revision, fixture)
+            manifest = json.loads((target / "manifest.json").read_text())
+            self.assertEqual(manifest["revision"], revision)
+            self.assertEqual(manifest["fixture_sha256"], FIXTURE_SHA256)
+            self.assertEqual(manifest["files"]["comparison.json"], {
+                "sha256": sha256(fixture["comparison.json"]).hexdigest(), "size": 2})
+            with self.assertRaises(FileExistsError):
+                write_capture(target, revision, fixture)
+            with self.assertRaisesRegex(ValueError, "full Git commit"):
+                write_capture(Path(root) / "invalid", "abc", fixture)
+
+    def test_residual_records_separate_text_and_structure_and_keep_strict_counts(self):
+        row = dict(event=7, provider=("Test", ""), timestamp=100)
+        text = dict(row, record=1, payload=(("Data", (), "left", ()),))
+        structure = dict(row, record=2, payload=(("Data", (), "left", ()),))
+        reference = [
+            dict(text, native_header_time=100, payload=(("Data", (), "right", ()),)),
+            dict(structure, native_header_time=100, payload=(("Other", (), "left", ()),)),
+        ]
+        report = compare([structure, text], reference)
+        self.assertEqual(report["field_mismatches"]["payload"], 2)
+        self.assertEqual(report["unresolved_payload_records"], [
+            {"record": 1, "event_id": 7, "kind": "text_only"},
+            {"record": 2, "event_id": 7, "kind": "structure_or_attributes"},
+        ])

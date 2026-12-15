@@ -27,3 +27,9 @@ The browser limit is 5,000 projected records, 32 MiB for the original and 4 MiB 
 The browser also validates each projected record number and offset against the native EVTX record header and size trailer. The record must end within the chunk's used area, as declared by its native free-space offset. The projection can still omit events or report incorrect decoded timestamps, event IDs or payload values. Re-run the offline extractor independently to validate those fields.
 
 Timeline display now uses the native record FILETIME at millisecond resolution. A difference greater than one millisecond between the supplied projection time and the native header rejects the import. The one-millisecond margin accounts for rounding by the offline Python extractor. The external timestamp is preserved for review.
+
+## Windows reference capture
+
+The Windows workflow accepts the pinned public fixture only. It retains the raw XML from both readers as Base64 lines, exact native FILETIME values and UTC representations with seven fractional digits, and the comparison report. The artifact manifest records the Git commit, fixture SHA-256 and byte size, and the SHA-256 and size of each artifact. The artifact is retained when the strict comparison fails so unresolved records can be examined without rerunning the reader.
+
+Textual differences continue to fail the strict comparison. The diagnostic report separately groups proven byte-equivalent Binary encodings and identifies unresolved records by event and record number. Native FILETIME values remain integers; the formatted UTC view is derived without float conversion or rounding.
