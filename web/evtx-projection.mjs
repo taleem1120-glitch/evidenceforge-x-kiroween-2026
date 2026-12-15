@@ -1,5 +1,6 @@
 import { normalizeTime } from "./engine.mjs";
 import { sha256Bytes } from "./hashing.mjs";
+import { parseProjectionJson } from "./strict-projection-json.mjs";
 
 const SCHEMA = "evidenceforge.evtx-event-projection.v1";
 export const MAX_ORIGINAL_BYTES = 32 * 1024 * 1024;
@@ -48,7 +49,7 @@ export async function importEvtxProjection(original, projection, { fromArchive =
   if (projectionBytes.byteLength !== projection.size || projectionBytes.byteLength > MAX_PROJECTION_BYTES) {
     throw Error("EVTX projection changed size during input");
   }
-  const document = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(projectionBytes));
+  const document = parseProjectionJson(new TextDecoder("utf-8", { fatal: true }).decode(projectionBytes));
   if (document?.schema !== SCHEMA || typeof document.sha256 !== "string" || !HEX.test(document.sha256) ||
       typeof document.file_dirty !== "boolean" || document.size_bytes !== original.size ||
       !Array.isArray(document.records) || !document.records.length ||

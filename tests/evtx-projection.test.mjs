@@ -115,3 +115,18 @@ test("EVTX timeline rejects altered projection times and uses the native clock a
   assert.equal(doc.events[0].timestamp, "2026-12-11T12:03:04.123Z");
   assert.equal(doc.events[0].provenance.timestamp_as_recorded, report.records[0].timestamp_utc);
 });
+
+test("EVTX import rejects ambiguous projection members before accepting evidence", async () => {
+  const valid = JSON.stringify(await projection());
+  const ambiguous = [
+    valid.replace('"event_id":42', '"event_id":1,"event_id":42'),
+    valid.replace('"event_id":42', '"event_id":1,"event_\\u0069d":42'),
+    valid.replace('"file_dirty":false', '"file_dirty":true,"file_dirty":false'),
+    valid.replace('"event_id":42', '"event_id":42,"numeric_event_data":{"Count":1,"Count":2}'),
+  ];
+  for (const text of ambiguous) {
+    await assert.rejects(importEvtxProjection(source, new File([text], "projection.json")), /duplicate object members/);
+  }
+  const accepted = await importEvtxProjection(source, new File([valid], "projection.json"));
+  assert.equal(accepted.doc.events[0].provenance.event_id, 42);
+});

@@ -1,0 +1,5 @@
+# EVTX projection JSON member integrity
+
+Parent cbed0c7906ded6ed9206404a4bff2874a9e8806e. A JSON parser normally resolves duplicate object names using the last value. In an evidence projection this can leave different interpretations of the same retained document. The importer now validates JSON syntax and checks every object for repeated decoded member names, with nesting bounded at 32 levels. The existing 4 MiB projection limit and original-source checks remain in force. This is not authentication of extracted event data, completeness of EVTX records or source authenticity.
+
+Six focused local tests passed using Node 22.16.0; their exact source blob and the parser blob were checked before publishing. Added integration tests for ambiguous root, record and payload members using the existing synthetic fixture. The new isolated branch workflow runs all application module tests and two existing benchmarks. Integration results pending. No changes to commercial or contest release references, no external service or paid resources.
