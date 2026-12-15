@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from Evtx.Nodes import BinaryTypeNode, BooleanTypeNode, FiletimeTypeNode, Hex32TypeNode, Hex64TypeNode
 
-from compare_windows import FIXTURE_SHA256, NS, compare, windows_style_variant_xml, format_filetime, timestamp, write_capture
+from compare_windows import decode_wstring_array, FIXTURE_SHA256, NS, compare, windows_style_variant_xml, format_filetime, timestamp, write_capture
 
 
 class ComparisonTests(unittest.TestCase):
@@ -77,6 +77,13 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(windows_style_variant_xml(record), ("true", "00FF", "0x201", "0x201", "False"))
         node.int32.return_value = 0
         self.assertEqual(windows_style_variant_xml(record)[0], "false")
+
+    def test_utf16_arrays_preserve_empty_items_and_non_ascii(self):
+        self.assertEqual(decode_wstring_array("\0日本\0😀\0\0".encode("utf-16-le")), ("", "日本", "😀", ""))
+        self.assertEqual(decode_wstring_array(b""), ())
+        for invalid in (b"x", "unterminated".encode("utf-16-le")):
+            with self.assertRaises(ValueError):
+                decode_wstring_array(invalid)
 
     def test_capture_manifest_binds_revision_and_artifact_bytes(self):
         with TemporaryDirectory() as root:

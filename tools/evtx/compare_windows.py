@@ -16,7 +16,12 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from Evtx.Evtx import Evtx
-from Evtx.Nodes import BinaryTypeNode, BooleanTypeNode, FiletimeTypeNode, Hex32TypeNode, Hex64TypeNode
+from Evtx.Nodes import (
+    BXmlTypeNode, BinaryTypeNode, BooleanTypeNode, CloseElementNode,
+    CloseStartElementNode, ConditionalSubstitutionNode, FiletimeTypeNode,
+    Hex32TypeNode, Hex64TypeNode, NullTypeNode, OpenStartElementNode,
+    UnsignedDwordTypeNode, WstringArrayTypeNode,
+)
 from inspect_headers import extract_projection
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
@@ -84,6 +89,62 @@ def event_row(event):
         "payload": tuple(node_payload(child) for child in event
                          if child.tag in (NS + "EventData", NS + "UserData")),
     }
+
+
+def decode_wstring_array(raw):
+    if not raw:
+        return ()
+    text = raw.decode("utf-16-le")
+    if not text.endswith("\0"):
+        raise ValueError("Unterminated BinXML string array")
+    return tuple(text[:-1].split("\0"))
+
+
+def native_legacy_payload(record, payload):
+    # Apply the semantic comparison only to the verified conditional
+    # Data/Binary template and its native substitutions.
+    if len(payload) != 1 or payload[0][:3] != (NS + "EventData", (), ""):
+        return payload
+    children = payload[0][3]
+    if tuple(node[0] for node in children) != (NS + "Data", NS + "Binary"):
+        return payload
+    if any(node[1] or node[3] for node in children):
+        return payload
+    nested = [node.root() for node in record.root().substitutions()
+              if isinstance(node, BXmlTypeNode)]
+    if len(nested) != 1:
+        return payload
+    root = nested[0]
+    template = root.template()
+    if template.guid() != "ecd34601-0225-3e67-b639-d77b70281ce9":
+        return payload
+    elements = [node for node in template.children() if isinstance(node, OpenStartElementNode)]
+    if len(elements) != 1 or elements[0].tag_name() != "EventData":
+        return payload
+    nodes = elements[0].children()
+    if tuple(type(node) for node in nodes) != (
+        CloseStartElementNode, OpenStartElementNode, OpenStartElementNode, CloseElementNode
+    ):
+        return payload
+    for element, name, index in zip(nodes[1:3], ("Data", "Binary"), (0, 2), strict=True):
+        tokens = element.children()
+        if (element.tag_name() != name or tuple(type(token) for token in tokens) != (
+            CloseStartElementNode, ConditionalSubstitutionNode, CloseElementNode
+        ) or tokens[1].index() != index):
+            return payload
+    substitutions = root.substitutions()
+    if len(substitutions) != 3:
+        return payload
+    array, size, binary = substitutions
+    if (not isinstance(array, (WstringArrayTypeNode, NullTypeNode))
+            or not isinstance(size, UnsignedDwordTypeNode)
+            or not isinstance(binary, (BinaryTypeNode, NullTypeNode))):
+        return payload
+    values = decode_wstring_array(array.binary()) if isinstance(array, WstringArrayTypeNode) else ()
+    result = [(NS + "Data", (), value, ()) for value in values]
+    if isinstance(binary, BinaryTypeNode):
+        result.append((NS + "Binary", (), binary.binary().hex().upper(), ()))
+    return ((NS + "EventData", (), "", tuple(result)),)
 
 
 def payload_view(nodes, *, attributes=True, text=True, local_names=False, spacing=False):
@@ -213,6 +274,7 @@ def main(path, capture_dir=None, revision=None):
     reference = []
     python_xml = []
     exact_reference = []
+    semantic_reference = []
     exact_xml = []
     with TemporaryDirectory() as temp:
         retained = Path(temp) / "system.evtx"
@@ -227,6 +289,7 @@ def main(path, capture_dir=None, revision=None):
                 exact_row = event_row(ET.fromstring(rendered))
                 exact_row["native_header_time"] = row["native_header_time"]
                 exact_reference.append(exact_row)
+                semantic_reference.append(dict(exact_row, payload=native_legacy_payload(record, exact_row["payload"])))
                 projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
                 if capture_dir:
                     python_xml.append(b64encode(xml.encode("utf-8")))
@@ -246,6 +309,7 @@ def main(path, capture_dir=None, revision=None):
     result = compare(independent, reference)
     exact_result = compare(independent, exact_reference)
     result["typed_variant_comparison"] = exact_result
+    result["native_semantic_comparison"] = compare(independent, semantic_reference)
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
     result_json = json.dumps(result, indent=2) + "\n"

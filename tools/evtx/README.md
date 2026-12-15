@@ -46,3 +46,12 @@ substitutions in the spelling observed in Windows on the pinned public fixture.
 Plain string values are retained, including text that could look like a Boolean
 or Base64. The strict check still treats structural differences as failures.
 Inspect the untouched upstream XML separately from `typed_variant_comparison`.
+
+`native_semantic_comparison` independently checks the legacy EventData
+template's conditional Data and Binary substitutions. It decodes native
+UTF-16LE string arrays in order, retaining empty members, and omits only
+typed nulls in the verified conditional slots. The captured Python XML
+and the strict typed comparison remain unchanged. On the pinned fixture,
+the strict check still reports 58 structural differences, while the
+semantic comparison resolves them against the saved Windows reference.
+The result is limited to this template and fixture.
