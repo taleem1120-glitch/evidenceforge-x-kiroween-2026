@@ -248,6 +248,23 @@ def compare(independent, reference):
                 max_timestamp_delta_100ns=max_delta, field_mismatches=mismatch, **diagnostics)
 
 
+def comparison_gate(report):
+    """Require nonempty matching records and exact timestamps; fail closed."""
+    return bool(
+        report["windows_records"] > 0
+        and report["windows_records"] == report["python_records"]
+        and report["field_mismatches"]
+        and not any(report[field] for field in (
+            "missing_from_windows", "missing_from_python",
+            "duplicate_windows_records", "duplicate_python_records",
+        ))
+        and not any(report["field_mismatches"].values())
+        and report["max_timestamp_delta_100ns"] == 0
+        and report["timestamp_diagnostics"]["windows_xml_equals_raw_header"] == report["windows_records"]
+        and report["timestamp_diagnostics"]["python_xml_equals_raw_header"] == report["python_records"]
+    )
+
+
 def write_capture(directory, revision, outputs):
     if not re.fullmatch(r"[a-f0-9]{40}", revision or ""):
         raise ValueError("A full Git commit SHA is required for a capture")
@@ -312,6 +329,11 @@ def main(path, capture_dir=None, revision=None):
     result["native_semantic_comparison"] = compare(independent, semantic_reference)
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
+    result["validation_gates"] = {
+        "strict_typed_xml": bool(product_agrees and comparison_gate(exact_result)),
+        "native_semantic": bool(product_agrees and comparison_gate(result["native_semantic_comparison"])),
+        "required_for_exit_success": "strict_typed_xml",
+    }
     result_json = json.dumps(result, indent=2) + "\n"
     print(result_json, end="")
     if capture_dir:
@@ -323,12 +345,10 @@ def main(path, capture_dir=None, revision=None):
             "python-typed-variant-xml.b64": b"\n".join(exact_xml) + b"\n",
             "native-filetime.json": (json.dumps(times) + "\n").encode(),
             "comparison.json": result_json.encode(),
+            "native-semantic-projection.json": (json.dumps(semantic_reference, ensure_ascii=True, separators=(",", ":")) + "\n").encode("utf-8"),
         })
-    # Exact FILETIME rendering must agree to the tick. Payload differences still fail.
-    return 0 if product_agrees and exact_result["field_mismatches"] and not any(
-        exact_result[field] for field in ("missing_from_windows", "missing_from_python",
-                                    "duplicate_windows_records", "duplicate_python_records")
-    ) and not any(exact_result["field_mismatches"].values()) and exact_result["max_timestamp_delta_100ns"] == 0 else 1
+    # The semantic diagnostic cannot override the stricter XML gate.
+    return 0 if result["validation_gates"]["strict_typed_xml"] else 1
 
 
 if __name__ == "__main__":
