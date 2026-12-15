@@ -23,6 +23,7 @@ from Evtx.Nodes import (
     UnsignedDwordTypeNode, WstringArrayTypeNode,
 )
 from inspect_headers import extract_projection
+from native_legacy_xml import render_verified_payload
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
@@ -276,6 +277,8 @@ def main(path, capture_dir=None, revision=None):
     exact_reference = []
     semantic_reference = []
     exact_xml = []
+    native_rendered_xml = []
+    native_rendered_reference = []
     with TemporaryDirectory() as temp:
         retained = Path(temp) / "system.evtx"
         retained.write_bytes(source_bytes)
@@ -289,11 +292,20 @@ def main(path, capture_dir=None, revision=None):
                 exact_row = event_row(ET.fromstring(rendered))
                 exact_row["native_header_time"] = row["native_header_time"]
                 exact_reference.append(exact_row)
-                semantic_reference.append(dict(exact_row, payload=native_legacy_payload(record, exact_row["payload"])))
+                native_payload = native_legacy_payload(record, exact_row["payload"])
+                semantic_row = dict(exact_row, payload=native_payload)
+                semantic_reference.append(semantic_row)
+                native_rendered = render_verified_payload(rendered, exact_row["payload"], native_payload)
+                native_row = event_row(ET.fromstring(native_rendered))
+                native_row["native_header_time"] = row["native_header_time"]
+                if native_row != semantic_row:
+                    raise ValueError("Native XML round-trip differs from independently derived projection")
+                native_rendered_reference.append(native_row)
                 projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
                 if capture_dir:
                     python_xml.append(b64encode(xml.encode("utf-8")))
                     exact_xml.append(b64encode(rendered.encode("utf-8")))
+                    native_rendered_xml.append(b64encode(native_rendered.encode("utf-8")))
         python_both_renders_ms = round((perf_counter() - start) * 1000, 2)
         start = perf_counter()
         command = Path(__file__).with_name("windows_event_xml.ps1")
@@ -310,6 +322,7 @@ def main(path, capture_dir=None, revision=None):
     exact_result = compare(independent, exact_reference)
     result["typed_variant_comparison"] = exact_result
     result["native_semantic_comparison"] = compare(independent, semantic_reference)
+    result["native_rendered_comparison"] = compare(independent, native_rendered_reference)
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
     result_json = json.dumps(result, indent=2) + "\n"
@@ -321,6 +334,7 @@ def main(path, capture_dir=None, revision=None):
             "windows-xml.b64": output,
             "python-xml.b64": b"\n".join(python_xml) + b"\n",
             "python-typed-variant-xml.b64": b"\n".join(exact_xml) + b"\n",
+            "python-native-rendered-xml.b64": b"\n".join(native_rendered_xml) + b"\n",
             "native-filetime.json": (json.dumps(times) + "\n").encode(),
             "comparison.json": result_json.encode(),
         })
