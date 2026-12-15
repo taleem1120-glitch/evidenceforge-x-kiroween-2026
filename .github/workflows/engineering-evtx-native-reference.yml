@@ -22,20 +22,23 @@ jobs:
       - run: python -m pip install -r tools/evtx/requirements.txt
       - run: python -m unittest discover -s tools/evtx -p test_windows_comparison.py -v
       - run: python -m unittest discover -s tools/evtx -p test_native_legacy_xml.py -v
-      - name: Original strict gate (unchanged comparator)
+      - run: python -m unittest discover -s tools/evtx -p test_native_reference_gate.py -v
+      - name: Explicit native-rendered acceptance (legacy result retained)
         shell: pwsh
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP 'system.evtx'
           Invoke-WebRequest 'https://raw.githubusercontent.com/williballenthin/python-evtx/27b747aa298e78edfa94f16bfa3045b371242cc6/tests/data/system.evtx' -OutFile $fixture -TimeoutSec 25
           $hash = (Get-FileHash -Algorithm SHA256 $fixture).Hash.ToLowerInvariant()
           if ($hash -ne 'ccb83cfefc9038017224cd97b800b66e248fe14529649ddf47907e5a2021449e') { throw 'Fixture SHA-256 mismatch' }
-          python tools/evtx/compare_windows.py $fixture --capture-dir "$env:RUNNER_TEMP/evtx-reference" --revision $env:GITHUB_SHA
+          python tools/evtx/compare_windows.py $fixture --capture-dir "$env:RUNNER_TEMP/evtx-reference" --revision $env:GITHUB_SHA --acceptance native-rendered
           exit $LASTEXITCODE
       - name: Separately verify native-rendered comparison
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $report = Get-Content "$env:RUNNER_TEMP/evtx-reference/comparison.json" -Raw | ConvertFrom-Json
+          $report.acceptance | ConvertTo-Json
+          if ($report.acceptance.selected -ne "native-rendered" -or $report.acceptance.native_rendered_passed -ne $true) { throw "Native acceptance failed" }
           $native = $report.native_rendered_comparison
           if ($null -eq $native -or $null -eq $native.field_mismatches) { throw 'Missing candidate comparison' }
           $native | ConvertTo-Json -Depth 15

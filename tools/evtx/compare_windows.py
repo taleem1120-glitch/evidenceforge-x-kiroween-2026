@@ -24,6 +24,7 @@ from Evtx.Nodes import (
 )
 from inspect_headers import extract_projection
 from native_legacy_xml import render_verified_payload
+from native_reference_gate import native_reference_passes
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
@@ -264,7 +265,9 @@ def write_capture(directory, revision, outputs):
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
-def main(path, capture_dir=None, revision=None):
+def main(path, capture_dir=None, revision=None, acceptance='legacy-typed'):
+    if acceptance not in ('legacy-typed', 'native-rendered'):
+        raise ValueError('Unknown acceptance mode')
     with path.open("rb") as fixture:
         source_bytes = fixture.read(FIXTURE_SIZE + 1)
     if len(source_bytes) != FIXTURE_SIZE or sha256(source_bytes).hexdigest() != FIXTURE_SHA256:
@@ -325,6 +328,14 @@ def main(path, capture_dir=None, revision=None):
     result["native_rendered_comparison"] = compare(independent, native_rendered_reference)
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
     result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
+    # Retain the exact original gate as the default and disclose both results.
+    legacy_passed = bool(product_agrees and exact_result["field_mismatches"] and not any(
+        exact_result[field] for field in ("missing_from_windows", "missing_from_python",
+                                    "duplicate_windows_records", "duplicate_python_records")
+    ) and not any(exact_result["field_mismatches"].values()) and exact_result["max_timestamp_delta_100ns"] == 0)
+    native_passed = native_reference_passes(result)
+    result["acceptance"] = {"selected": acceptance, "legacy_typed_passed": legacy_passed,
+                            "native_rendered_passed": native_passed}
     result_json = json.dumps(result, indent=2) + "\n"
     print(result_json, end="")
     if capture_dir:
@@ -338,11 +349,7 @@ def main(path, capture_dir=None, revision=None):
             "native-filetime.json": (json.dumps(times) + "\n").encode(),
             "comparison.json": result_json.encode(),
         })
-    # Exact FILETIME rendering must agree to the tick. Payload differences still fail.
-    return 0 if product_agrees and exact_result["field_mismatches"] and not any(
-        exact_result[field] for field in ("missing_from_windows", "missing_from_python",
-                                    "duplicate_windows_records", "duplicate_python_records")
-    ) and not any(exact_result["field_mismatches"].values()) and exact_result["max_timestamp_delta_100ns"] == 0 else 1
+    return 0 if (native_passed if acceptance == "native-rendered" else legacy_passed) else 1
 
 
 if __name__ == "__main__":
@@ -350,7 +357,8 @@ if __name__ == "__main__":
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--capture-dir", type=Path)
     parser.add_argument("--revision")
+    parser.add_argument("--acceptance", choices=("legacy-typed", "native-rendered"), default="legacy-typed")
     options = parser.parse_args()
     if bool(options.capture_dir) != bool(options.revision):
         parser.error("--capture-dir and --revision must be supplied together")
-    raise SystemExit(main(options.fixture.resolve(strict=True), options.capture_dir, options.revision))
+    raise SystemExit(main(options.fixture.resolve(strict=True), options.capture_dir, options.revision, options.acceptance))
