@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
-from compare_windows import FIXTURE_SHA256, NS, compare, format_filetime, timestamp, write_capture
+from Evtx.Nodes import FiletimeTypeNode
+
+from compare_windows import FIXTURE_SHA256, NS, compare, exact_filetime_xml, format_filetime, timestamp, write_capture
 
 
 class ComparisonTests(unittest.TestCase):
@@ -49,6 +52,17 @@ class ComparisonTests(unittest.TestCase):
         original = "2012-03-14T04:17:43.3545631Z"
         self.assertEqual(format_filetime(timestamp(original)), original)
         self.assertEqual(format_filetime(0), "1601-01-01T00:00:00.0000000Z")
+
+    def test_exact_renderer_reads_native_ticks_and_restores_reader(self):
+        original_renderer = FiletimeTypeNode.string
+        node = Mock()
+        node.unpack_qword.return_value = timestamp("2012-03-14T04:17:43.3545631Z")
+        record = Mock()
+        record.xml.side_effect = lambda: FiletimeTypeNode.string(node)
+
+        self.assertEqual(exact_filetime_xml(record), "2012-03-14T04:17:43.3545631Z")
+        node.unpack_qword.assert_called_once_with(0)
+        self.assertIs(FiletimeTypeNode.string, original_renderer)
 
     def test_capture_manifest_binds_revision_and_artifact_bytes(self):
         with TemporaryDirectory() as root:

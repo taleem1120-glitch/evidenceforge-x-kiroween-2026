@@ -33,3 +33,10 @@ Timeline display now uses the native record FILETIME at millisecond resolution. 
 The Windows workflow accepts the pinned public fixture only. It retains the raw XML from both readers as Base64 lines, exact native FILETIME values and UTC representations with seven fractional digits, and the comparison report. The artifact manifest records the Git commit, fixture SHA-256 and byte size, and the SHA-256 and size of each artifact. The artifact is retained when the strict comparison fails so unresolved records can be examined without rerunning the reader.
 
 Textual differences continue to fail the strict comparison. The diagnostic report separately groups proven byte-equivalent Binary encodings and identifies unresolved records by event and record number. Native FILETIME values remain integers; the formatted UTC view is derived without float conversion or rounding.
+
+The comparator preserves the upstream XML and emits a second Python XML
+capture using the original unsigned FILETIME ticks for every typed FILETIME
+in BinXML. The strict gate uses this corrected rendering, requires zero
+timestamp delta (100 ns resolution) and still rejects all payload mismatches.
+The untouched upstream comparison and byte-equivalence diagnostics remain
+available in the report.

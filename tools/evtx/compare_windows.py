@@ -12,9 +12,11 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from Evtx.Evtx import Evtx
+from Evtx.Nodes import FiletimeTypeNode
 from inspect_headers import extract_projection
 
 NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
@@ -43,6 +45,16 @@ def format_filetime(ticks):
     seconds, fraction = divmod(ticks, 10_000_000)
     moment = FILETIME_EPOCH + timedelta(seconds=seconds)
     return f"{moment.isoformat(timespec='seconds')[:-6]}.{fraction:07d}Z"
+
+
+def exact_filetime_xml(record):
+    # Limit the renderer override to the offline comparator. The original
+    # reader output is captured separately and can be audited independently.
+    def native_text(node):
+        return format_filetime(node.unpack_qword(0))
+
+    with patch.object(FiletimeTypeNode, "string", native_text):
+        return record.xml()
 
 
 def event_row(event):
@@ -185,6 +197,8 @@ def main(path, capture_dir=None, revision=None):
     projected = []
     reference = []
     python_xml = []
+    exact_reference = []
+    exact_xml = []
     with TemporaryDirectory() as temp:
         retained = Path(temp) / "system.evtx"
         retained.write_bytes(source_bytes)
@@ -194,10 +208,15 @@ def main(path, capture_dir=None, revision=None):
                 row = event_row(ET.fromstring(xml))
                 row["native_header_time"] = struct.unpack_from("<Q", source_bytes, record.offset() + 16)[0]
                 reference.append(row)
+                rendered = exact_filetime_xml(record)
+                exact_row = event_row(ET.fromstring(rendered))
+                exact_row["native_header_time"] = row["native_header_time"]
+                exact_reference.append(exact_row)
                 projected.append((record.record_num(), extract_projection(xml, set())["event_id"]))
                 if capture_dir:
                     python_xml.append(b64encode(xml.encode("utf-8")))
-        python_ms = round((perf_counter() - start) * 1000, 2)
+                    exact_xml.append(b64encode(rendered.encode("utf-8")))
+        python_both_renders_ms = round((perf_counter() - start) * 1000, 2)
         start = perf_counter()
         command = Path(__file__).with_name("windows_event_xml.ps1")
         output = subprocess.check_output(
@@ -210,8 +229,10 @@ def main(path, capture_dir=None, revision=None):
     independent = [event_row(ET.fromstring(b64decode(line, validate=True))) for line in output.splitlines()
                    if line.strip()]
     result = compare(independent, reference)
+    exact_result = compare(independent, exact_reference)
+    result["exact_filetime_comparison"] = exact_result
     product_agrees = projected == [(r["record"], r["event"]) for r in reference]
-    result.update(product_projection_agrees=product_agrees, python_ms=python_ms, windows_ms=windows_ms)
+    result.update(product_projection_agrees=product_agrees, python_both_renders_ms=python_both_renders_ms, windows_ms=windows_ms)
     result_json = json.dumps(result, indent=2) + "\n"
     print(result_json, end="")
     if capture_dir:
@@ -220,14 +241,15 @@ def main(path, capture_dir=None, revision=None):
         write_capture(capture_dir, revision, {
             "windows-xml.b64": output,
             "python-xml.b64": b"\n".join(python_xml) + b"\n",
+            "python-exact-filetime-xml.b64": b"\n".join(exact_xml) + b"\n",
             "native-filetime.json": (json.dumps(times) + "\n").encode(),
             "comparison.json": result_json.encode(),
         })
-    # Preserve the strict acceptance rule separately from semantic diagnostics.
-    return 0 if product_agrees and result["field_mismatches"] and not any(
-        result[field] for field in ("missing_from_windows", "missing_from_python",
+    # Exact FILETIME rendering must agree to the tick. Payload differences still fail.
+    return 0 if product_agrees and exact_result["field_mismatches"] and not any(
+        exact_result[field] for field in ("missing_from_windows", "missing_from_python",
                                     "duplicate_windows_records", "duplicate_python_records")
-    ) and not any(result["field_mismatches"].values()) else 1
+    ) and not any(exact_result["field_mismatches"].values()) and exact_result["max_timestamp_delta_100ns"] == 0 else 1
 
 
 if __name__ == "__main__":
